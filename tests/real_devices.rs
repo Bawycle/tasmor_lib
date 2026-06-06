@@ -1489,10 +1489,14 @@ mod cross_protocol {
 mod error_handling {
     use super::*;
 
+    /// Reserved, non-routable address from RFC 5737 (TEST-NET-1). Guaranteed to
+    /// have no host, so connection-failure tests do not depend on the local LAN.
+    const UNREACHABLE_HOST: &str = "192.0.2.1";
+
     #[tokio::test]
-    #[ignore = "depends on a controlled LAN (unreachable host at .254); run with --ignored"]
+    #[ignore = "exercises the connection-failure path against an unreachable host; run with --ignored"]
     async fn http_connection_to_invalid_ip() {
-        let result = Device::http("192.168.11.254") // Non-existent IP
+        let result = Device::http(UNREACHABLE_HOST)
             .with_credentials("admin", "password")
             .build()
             .await;
@@ -1514,10 +1518,10 @@ mod error_handling {
     }
 
     #[tokio::test]
-    #[ignore = "depends on a controlled LAN (unreachable host at .254); run with --ignored"]
+    #[ignore = "exercises the connection-failure path against an unreachable host; run with --ignored"]
     async fn mqtt_connection_to_invalid_broker() {
         let result = MqttBroker::builder()
-            .host("192.168.11.254") // Non-existent broker
+            .host(UNREACHABLE_HOST)
             .port(1883)
             .credentials("user", "pass")
             .build()
