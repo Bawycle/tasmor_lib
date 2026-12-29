@@ -1,0 +1,37 @@
+{
+  "answers": {
+    "Power ON": {
+      "POWER": "ON"
+    },
+    "HSBColor 120,100,50": {
+      "POWER": "ON",
+      "Dimmer": 50,
+      "Color": "0080000000",
+      "HSBColor": "120,100,50",
+      "White": 0,
+      "CT": 500,
+      "Channel": [
+        0,
+        50,
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "state": {
+    "POWER": "ON",
+    "Dimmer": 50,
+    "Color": "0080000000",
+    "HSBColor": "120,100,50",
+    "White": 0,
+    "CT": 500,
+    "Channel": [
+      0,
+      50,
+      0,
+      0,
+      0
+    ]
+  }
+}

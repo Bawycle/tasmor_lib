@@ -1,0 +1,37 @@
+{
+  "answers": {
+    "Power ON": {
+      "POWER": "ON"
+    },
+    "Color FF00008080": {
+      "POWER": "ON",
+      "Dimmer": 100,
+      "Color": "FF00007F80",
+      "HSBColor": "0,100,100",
+      "White": 100,
+      "CT": 327,
+      "Channel": [
+        100,
+        0,
+        0,
+        50,
+        50
+      ]
+    }
+  },
+  "state": {
+    "POWER": "ON",
+    "Dimmer": 100,
+    "Color": "FF00007F80",
+    "HSBColor": "0,100,100",
+    "White": 100,
+    "CT": 327,
+    "Channel": [
+      100,
+      0,
+      0,
+      50,
+      50
+    ]
+  }
+}

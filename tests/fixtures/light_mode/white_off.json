@@ -1,0 +1,22 @@
+{
+  "answers": {
+    "Power OFF": {
+      "POWER": "OFF"
+    }
+  },
+  "state": {
+    "POWER": "OFF",
+    "Dimmer": 50,
+    "Color": "0000004A36",
+    "HSBColor": "120,100,0",
+    "White": 50,
+    "CT": 300,
+    "Channel": [
+      0,
+      0,
+      0,
+      29,
+      21
+    ]
+  }
+}

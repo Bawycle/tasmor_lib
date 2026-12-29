@@ -3,7 +3,7 @@
 """Captures how a real RGBCCT light describes each of its modes, over HTTP.
 
 The light changes color, brightness and power during the capture (about 30 s).
-Its initial color, brightness and power are restored at the end. No persistent
+Its initial color, white temperature, brightness and power are restored at the end. No persistent
 option is changed.
 
 Only the fields that describe the light are kept: no network name, address or
@@ -70,6 +70,8 @@ def restore(initial):
         send(f"CT {initial['CT']}")
         send(f"Dimmer {initial['Dimmer']}")
     else:
+        # The light also remembers the white temperature it is not using.
+        send(f"CT {initial['CT']}")
         send(f"HSBColor {initial['HSBColor']}")
     send(f"Power {initial.get('POWER', initial.get('POWER1', 'OFF'))}")
 

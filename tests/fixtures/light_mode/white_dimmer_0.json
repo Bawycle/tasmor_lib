@@ -1,0 +1,67 @@
+{
+  "answers": {
+    "Power ON": {
+      "POWER": "ON"
+    },
+    "CT 300": {
+      "POWER": "ON",
+      "Dimmer": 50,
+      "Color": "0000004A36",
+      "HSBColor": "120,100,0",
+      "White": 50,
+      "CT": 300,
+      "Channel": [
+        0,
+        0,
+        0,
+        29,
+        21
+      ]
+    },
+    "Dimmer 50": {
+      "POWER": "ON",
+      "Dimmer": 50,
+      "Color": "0000004A36",
+      "HSBColor": "120,100,0",
+      "White": 50,
+      "CT": 300,
+      "Channel": [
+        0,
+        0,
+        0,
+        29,
+        21
+      ]
+    },
+    "Dimmer 0": {
+      "POWER": "OFF",
+      "Dimmer": 0,
+      "Color": "0000000000",
+      "HSBColor": "120,100,0",
+      "White": 0,
+      "CT": 300,
+      "Channel": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "state": {
+    "POWER": "OFF",
+    "Dimmer": 0,
+    "Color": "0000000000",
+    "HSBColor": "120,100,0",
+    "White": 0,
+    "CT": 300,
+    "Channel": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  }
+}
