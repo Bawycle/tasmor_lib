@@ -64,15 +64,21 @@
 
 #[cfg(feature = "mqtt")]
 mod broker_device_builder;
+#[cfg(feature = "mqtt")]
+mod detached;
 #[cfg(feature = "http")]
 mod http_builder;
 #[cfg(feature = "mqtt")]
 mod online_watcher;
+#[cfg(feature = "mqtt")]
+mod subscribable;
 
 // Builders are used internally (Device::http, broker.device) and returned to users.
 // They're pub(crate) because users access them via return types, not direct imports.
 #[cfg(feature = "mqtt")]
 pub(crate) use broker_device_builder::BrokerDeviceBuilder;
+#[cfg(feature = "mqtt")]
+pub use detached::DetachedDevice;
 #[cfg(feature = "http")]
 pub(crate) use http_builder::HttpDeviceBuilder;
 
@@ -1454,10 +1460,6 @@ impl Device<HttpClient> {
 
 #[cfg(feature = "mqtt")]
 use crate::protocol::SharedMqttClient;
-#[cfg(feature = "mqtt")]
-use crate::state::StateChange;
-#[cfg(feature = "mqtt")]
-use crate::subscription::{EnergyData, Subscribable, SubscriptionId};
 
 /// Time left to a device between its "Online" message and the first query.
 ///
@@ -1579,83 +1581,6 @@ impl Device<SharedMqttClient> {
     #[must_use]
     pub fn topic(&self) -> &str {
         self.protocol.topic()
-    }
-}
-
-#[cfg(feature = "mqtt")]
-impl Subscribable for Device<SharedMqttClient> {
-    fn on_power_changed<F>(&self, callback: F) -> SubscriptionId
-    where
-        F: Fn(u8, PowerState) + Send + Sync + 'static,
-    {
-        self.callbacks.on_power_changed(callback)
-    }
-
-    fn on_dimmer_changed<F>(&self, callback: F) -> SubscriptionId
-    where
-        F: Fn(Dimmer) + Send + Sync + 'static,
-    {
-        self.callbacks.on_dimmer_changed(callback)
-    }
-
-    fn on_color_changed<F>(&self, callback: F) -> SubscriptionId
-    where
-        F: Fn(HsbColor) + Send + Sync + 'static,
-    {
-        self.callbacks.on_hsb_color_changed(callback)
-    }
-
-    fn on_color_temp_changed<F>(&self, callback: F) -> SubscriptionId
-    where
-        F: Fn(ColorTemperature) + Send + Sync + 'static,
-    {
-        self.callbacks.on_color_temp_changed(callback)
-    }
-
-    fn on_scheme_changed<F>(&self, callback: F) -> SubscriptionId
-    where
-        F: Fn(Scheme) + Send + Sync + 'static,
-    {
-        self.callbacks.on_scheme_changed(callback)
-    }
-
-    fn on_energy_changed<F>(&self, callback: F) -> SubscriptionId
-    where
-        F: Fn(EnergyData) + Send + Sync + 'static,
-    {
-        self.callbacks.on_energy_changed(callback)
-    }
-
-    fn on_connected<F>(&self, callback: F) -> SubscriptionId
-    where
-        F: Fn(&DeviceState) + Send + Sync + 'static,
-    {
-        self.callbacks.on_connected(callback)
-    }
-
-    fn on_disconnected<F>(&self, callback: F) -> SubscriptionId
-    where
-        F: Fn() + Send + Sync + 'static,
-    {
-        self.callbacks.on_disconnected(callback)
-    }
-
-    fn on_reconnected<F>(&self, callback: F) -> SubscriptionId
-    where
-        F: Fn() + Send + Sync + 'static,
-    {
-        self.callbacks.on_reconnected(callback)
-    }
-
-    fn on_state_changed<F>(&self, callback: F) -> SubscriptionId
-    where
-        F: Fn(&StateChange) + Send + Sync + 'static,
-    {
-        self.callbacks.on_state_changed(callback)
-    }
-
-    fn unsubscribe(&self, id: SubscriptionId) -> bool {
-        self.callbacks.unsubscribe(id)
     }
 }
 

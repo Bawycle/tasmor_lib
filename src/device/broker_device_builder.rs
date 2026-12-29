@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::capabilities::Capabilities;
 use crate::command::StatusCommand;
-use crate::device::Device;
+use crate::device::{DetachedDevice, Device};
 use crate::error::Error;
 use crate::protocol::{MqttBroker, Protocol, SharedMqttClient};
 use crate::response::StatusResponse;
@@ -84,7 +84,8 @@ impl<'a> BrokerDeviceBuilder<'a> {
     /// - Initial state query fails
     pub async fn build(self) -> Result<(Device<SharedMqttClient>, DeviceState), Error> {
         let callbacks = Arc::new(CallbackRegistry::new());
-        let client = SharedMqttClient::follow(self.broker, self.topic, &callbacks).await?;
+        let client = SharedMqttClient::reserve(self.broker, self.topic, &callbacks)?;
+        client.subscribe().await?;
 
         // Use provided capabilities or auto-detect
         let capabilities = if let Some(caps) = self.capabilities {
@@ -142,7 +143,8 @@ impl<'a> BrokerDeviceBuilder<'a> {
         self,
     ) -> Result<(Device<SharedMqttClient>, DeviceState), Error> {
         let callbacks = Arc::new(CallbackRegistry::new());
-        let client = SharedMqttClient::follow(self.broker, self.topic, &callbacks).await?;
+        let client = SharedMqttClient::reserve(self.broker, self.topic, &callbacks)?;
+        client.subscribe().await?;
         let capabilities = self.capabilities.unwrap_or_default();
 
         let device = Device::with_callbacks(client, capabilities, callbacks);
@@ -152,5 +154,21 @@ impl<'a> BrokerDeviceBuilder<'a> {
         let initial_state = device.query_state().await?;
 
         Ok((device, initial_state))
+    }
+
+    /// Prepares the device without following it or contacting it.
+    ///
+    /// Register callbacks on the result, then call
+    /// [`DetachedDevice::attach`]. Use this for a device that may be switched
+    /// off: neither step waits for it, and its callbacks receive the
+    /// announcement retained by the broker.
+    ///
+    /// If capabilities were not set, defaults to [`Capabilities::default()`].
+    pub fn build_detached(self) -> DetachedDevice {
+        DetachedDevice::new(
+            self.broker.clone(),
+            self.topic,
+            self.capabilities.unwrap_or_default(),
+        )
     }
 }

@@ -297,6 +297,8 @@ pub mod types;
 
 // Core types
 pub use capabilities::{Capabilities, CapabilitiesBuilder};
+#[cfg(feature = "mqtt")]
+pub use device::DetachedDevice;
 pub use device::Device;
 pub use error::{DeviceError, Error, ParseError, ProtocolError, Result, ValueError};
 pub use state::{DeviceState, StateChange, SystemInfo};
@@ -305,7 +307,7 @@ pub use state::{DeviceState, StateChange, SystemInfo};
 #[cfg(feature = "http")]
 pub use protocol::HttpConfig;
 #[cfg(feature = "mqtt")]
-pub use protocol::{MqttBroker, MqttBrokerBuilder};
+pub use protocol::{ConnectionStatus, MqttBroker, MqttBrokerBuilder};
 
 // Command building (Routine only - other commands via Device methods)
 pub use command::{Routine, RoutineBuilder};

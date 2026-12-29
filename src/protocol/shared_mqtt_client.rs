@@ -17,8 +17,7 @@ use paho_mqtt::{Message, QoS};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::command::Command;
-use crate::error::Error;
-use crate::error::ProtocolError;
+use crate::error::{DeviceError, ProtocolError};
 use crate::protocol::response_collector::{MqttMessage, ResponseSpec, collect_responses};
 use crate::protocol::{CommandResponse, Protocol};
 use crate::subscription::CallbackRegistry;
@@ -72,22 +71,20 @@ pub(crate) struct CommandChannel {
 }
 
 impl SharedMqttClient {
-    /// Follows a device topic on a broker.
+    /// Reserves a device topic on a broker, without subscribing to it yet.
     ///
-    /// Messages are dispatched to `callbacks` from the first one received,
-    /// including those the broker retained.
+    /// Messages will be dispatched to `callbacks`, including those the broker
+    /// retained.
     ///
     /// # Errors
     ///
-    /// Returns error if another device already follows this topic, or if the
-    /// MQTT subscription fails.
-    pub(crate) async fn follow(
+    /// Returns error if another device already follows this topic.
+    pub(crate) fn reserve(
         broker: &MqttBroker,
         topic: String,
         callbacks: &Arc<CallbackRegistry>,
-    ) -> Result<Self, Error> {
+    ) -> Result<Self, DeviceError> {
         let (reservation, response_rx) = broker.reserve_topic(&topic, callbacks)?;
-        reservation.subscribe().await?;
         Ok(Self {
             channel: Arc::new(CommandChannel {
                 client: broker.client().clone(),
@@ -98,6 +95,18 @@ impl SharedMqttClient {
             }),
             reservation: Some(reservation),
         })
+    }
+
+    /// Subscribes to the topics of the device, which starts its events.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if the MQTT subscription fails.
+    pub(crate) async fn subscribe(&self) -> Result<(), ProtocolError> {
+        match &self.reservation {
+            Some(reservation) => reservation.subscribe().await,
+            None => Ok(()),
+        }
     }
 
     /// Creates a client that sends commands through the channel of a device,
