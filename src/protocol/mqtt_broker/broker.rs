@@ -3,14 +3,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use paho_mqtt::{AsyncClient, QoS};
-use tokio::sync::{Mutex, RwLock, mpsc, watch};
+use tokio::sync::{Mutex, MutexGuard, mpsc, watch};
 
 use crate::error::{DeviceError, ProtocolError};
 use crate::protocol::TopicRouter;
@@ -20,6 +20,13 @@ use crate::subscription::CallbackRegistry;
 use super::builder::MqttBrokerBuilder;
 use super::config::MqttBrokerConfig;
 use super::connection::{ConnectionStatus, record_disconnected};
+use super::events::IncomingMessage;
+
+/// Device topics and whether the device is online, if it said so.
+pub(crate) type DiscoveredTopics = BTreeMap<String, Option<bool>>;
+
+/// MQTT filters that match the announcements of every device.
+const DISCOVERY_FILTERS: [&str; 2] = ["tele/+/LWT", "tele/+/STATE"];
 
 /// The device that follows a topic.
 pub(super) struct DeviceSubscription {
@@ -44,8 +51,10 @@ pub(super) struct MqttBrokerInner {
     pub(super) config: MqttBrokerConfig,
     /// Connection status, shared with the paho callbacks that update it.
     pub(super) connection: Arc<watch::Sender<ConnectionStatus>>,
-    /// Channel for sending discovered device topics during discovery.
-    pub(super) discovery_tx: RwLock<Option<mpsc::Sender<String>>>,
+    /// Held for the duration of a discovery: only one runs at a time.
+    pub(super) discovery: Mutex<()>,
+    /// Topics found by the discovery in progress, if any.
+    pub(super) discovered: parking_lot::Mutex<Option<DiscoveredTopics>>,
     /// Count of messages dropped because the bridge channel was full.
     pub(super) dropped_events: Arc<AtomicU64>,
 }
@@ -229,7 +238,7 @@ impl MqttBroker {
     }
 
     /// Returns whether a device follows this topic.
-    fn is_followed(&self, topic: &str) -> bool {
+    pub(crate) fn is_followed(&self, topic: &str) -> bool {
         self.inner.subscriptions.read().contains_key(topic)
     }
 
@@ -243,7 +252,13 @@ impl MqttBroker {
     }
 
     /// Routes an incoming message to the appropriate device subscriber.
-    pub(super) async fn route_message(&self, topic: &str, payload: String) {
+    pub(super) fn route_message(&self, message: IncomingMessage) {
+        let IncomingMessage {
+            topic,
+            payload,
+            retained,
+            ..
+        } = message;
         let parts: Vec<&str> = topic.split('/').collect();
         if parts.len() < 3 {
             return;
@@ -257,19 +272,8 @@ impl MqttBroker {
             return;
         }
 
-        // Capture device topics for active discovery sessions
-        let is_discovery_topic = (prefix == "tele" && (suffix == "LWT" || suffix == "STATE"))
-            || (prefix == "stat" && suffix == "STATUS");
-
-        if is_discovery_topic
-            && let Some(discovery_tx) = self.inner.discovery_tx.read().await.as_ref()
-        {
-            tracing::debug!(
-                topic = %topic,
-                device = %device_topic,
-                "Discovered device topic"
-            );
-            let _ = discovery_tx.send(device_topic.to_string()).await;
+        if prefix == "tele" {
+            self.record_announcement(device_topic, suffix, &payload);
         }
 
         let subscription = self.inner.subscriptions.read().get(device_topic).cloned();
@@ -277,7 +281,7 @@ impl MqttBroker {
             return;
         };
 
-        sub.router.route(topic, &payload);
+        sub.router.route_message(&topic, &payload, retained);
 
         if prefix == "stat" {
             let is_json_response = suffix == "RESULT" || suffix.starts_with("STATUS");
@@ -326,6 +330,15 @@ impl MqttBroker {
 
     /// Resubscribes to all device topics and dispatches `on_reconnected` callbacks.
     async fn restore_subscriptions(&self) {
+        {
+            let _operation = self.inner.topic_operations.lock().await;
+            if self.is_discovering()
+                && let Err(e) = self.subscribe_to_announcements().await
+            {
+                tracing::error!(error = %e, "Failed to resume the discovery");
+            }
+        }
+
         for (topic, subscription) in self.followed_devices() {
             {
                 let _operation = self.inner.topic_operations.lock().await;
@@ -393,19 +406,89 @@ impl MqttBroker {
         self.inner.dropped_events.load(Ordering::Relaxed)
     }
 
-    /// Starts discovery mode and returns a receiver for discovered device topics.
+    /// Starts collecting the topics of the devices that announce themselves.
     ///
-    /// While in discovery mode, any message received on `tele/+/LWT` or `tele/+/STATE`
-    /// topics will have its device topic sent to the returned receiver.
-    pub(crate) async fn start_discovery(&self) -> mpsc::Receiver<String> {
-        let (tx, rx) = mpsc::channel::<String>(100);
-        *self.inner.discovery_tx.write().await = Some(tx);
-        rx
+    /// Waits for the end of any other discovery on this broker.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if the MQTT subscription fails.
+    pub(crate) async fn start_discovery(&self) -> Result<Discovery<'_>, ProtocolError> {
+        let discovery = Discovery {
+            broker: self,
+            _exclusive: self.inner.discovery.lock().await,
+        };
+        // Retained announcements arrive as soon as the topics are subscribed.
+        *self.inner.discovered.lock() = Some(DiscoveredTopics::new());
+        let _operation = self.inner.topic_operations.lock().await;
+        self.subscribe_to_announcements().await?;
+        Ok(discovery)
     }
 
-    /// Stops discovery mode.
-    pub(crate) async fn stop_discovery(&self) {
-        *self.inner.discovery_tx.write().await = None;
+    /// Notes the topic of a device for the discovery in progress, if any.
+    fn record_announcement(&self, topic: &str, suffix: &str, payload: &str) {
+        let mut discovered = self.inner.discovered.lock();
+        let Some(topics) = discovered.as_mut() else {
+            return;
+        };
+        let online = match (suffix, payload) {
+            ("LWT", "Online") => Some(true),
+            ("LWT", "Offline") => Some(false),
+            ("LWT" | "STATE", _) => None,
+            _ => return,
+        };
+        let known = topics.entry(topic.to_string()).or_default();
+        *known = online.or(*known);
+    }
+
+    /// Subscribes to the announcements of every device.
+    async fn subscribe_to_announcements(&self) -> Result<(), ProtocolError> {
+        for filter in DISCOVERY_FILTERS {
+            self.inner.client.subscribe(filter, QoS::AtMostOnce).await?;
+        }
+        Ok(())
+    }
+
+    /// Unsubscribes from the announcements of every device, unless another
+    /// discovery has started in the meantime.
+    async fn unsubscribe_from_announcements(&self) {
+        let _operation = self.inner.topic_operations.lock().await;
+        if self.is_discovering() {
+            return;
+        }
+        for filter in DISCOVERY_FILTERS {
+            if let Err(e) = self.inner.client.unsubscribe(filter).await {
+                tracing::warn!(filter = %filter, error = %e, "Failed to unsubscribe");
+            }
+        }
+    }
+
+    fn is_discovering(&self) -> bool {
+        self.inner.discovered.lock().is_some()
+    }
+}
+
+/// A discovery in progress. It ends when this is dropped.
+pub(crate) struct Discovery<'a> {
+    broker: &'a MqttBroker,
+    _exclusive: MutexGuard<'a, ()>,
+}
+
+impl Discovery<'_> {
+    /// Ends the discovery and returns the topics found.
+    pub(crate) fn finish(self) -> DiscoveredTopics {
+        let discovered = self.broker.inner.discovered.lock().take();
+        discovered.unwrap_or_default()
+    }
+}
+
+impl Drop for Discovery<'_> {
+    fn drop(&mut self) {
+        *self.broker.inner.discovered.lock() = None;
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let broker = self.broker.clone();
+            runtime.spawn(async move { broker.unsubscribe_from_announcements().await });
+        }
     }
 }
 

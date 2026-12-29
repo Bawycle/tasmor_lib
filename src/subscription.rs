@@ -59,5 +59,7 @@
 mod callback;
 mod subscribable;
 
+#[cfg(feature = "mqtt")]
+pub(crate) use callback::Availability;
 pub use callback::{CallbackRegistry, EnergyData, SubscriptionId};
 pub use subscribable::Subscribable;

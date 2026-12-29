@@ -10,7 +10,7 @@ use std::sync::Weak;
 use tokio::sync::watch;
 
 use crate::state::DeviceState;
-use crate::subscription::CallbackRegistry;
+use crate::subscription::{Availability, CallbackRegistry};
 
 /// Notifies `on_connected` callbacks each time the device announces itself.
 ///
@@ -25,7 +25,7 @@ use crate::subscription::CallbackRegistry;
 /// `query` returns `None` when the device can no longer be queried. The task
 /// ends when the callback registry is dropped.
 pub(super) async fn notify_when_online<Q, Fut>(
-    mut availability: watch::Receiver<bool>,
+    mut availability: watch::Receiver<Availability>,
     callbacks: Weak<CallbackRegistry>,
     query: Q,
 ) where
@@ -33,7 +33,7 @@ pub(super) async fn notify_when_online<Q, Fut>(
     Fut: Future<Output = Option<DeviceState>>,
 {
     while availability.changed().await.is_ok() {
-        while *availability.borrow_and_update() {
+        while *availability.borrow_and_update() == Availability::Online {
             let is_observed = callbacks
                 .upgrade()
                 .is_some_and(|registry| registry.has_connected_callbacks());
@@ -135,7 +135,7 @@ mod tests {
         let fixture = start();
         let mut events = record_events(&fixture.registry);
 
-        fixture.registry.announce_online();
+        fixture.registry.announce_online(false);
         sleep(QUERY_TIME * 2).await;
 
         assert_eq!(drain(&mut events), [Event::Connected(Some(PowerState::On))]);
@@ -148,7 +148,7 @@ mod tests {
 
         // A device that restarts quickly announces itself without going offline.
         for _ in 0..2 {
-            fixture.registry.announce_online();
+            fixture.registry.announce_online(false);
             sleep(QUERY_TIME * 2).await;
         }
 
@@ -156,11 +156,44 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn ignores_retained_announcements_already_known() {
+        let fixture = start();
+        let mut events = record_events(&fixture.registry);
+
+        for _ in 0..2 {
+            fixture.registry.announce_online(true);
+            sleep(QUERY_TIME * 2).await;
+        }
+        for _ in 0..2 {
+            fixture.registry.announce_offline(true);
+        }
+
+        assert_eq!(
+            drain(&mut events),
+            [Event::Connected(Some(PowerState::On)), Event::Disconnected]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn retained_announcements_count_again_after_the_loss_of_the_broker() {
+        let fixture = start();
+        let mut events = record_events(&fixture.registry);
+
+        fixture.registry.announce_online(true);
+        sleep(QUERY_TIME * 2).await;
+        fixture.registry.dispatch_disconnected();
+        fixture.registry.announce_online(true);
+        sleep(QUERY_TIME * 2).await;
+
+        assert_eq!(drain(&mut events).len(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn abandons_query_when_device_goes_offline_again() {
         let fixture = start();
         let mut events = record_events(&fixture.registry);
 
-        fixture.registry.announce_online();
+        fixture.registry.announce_online(false);
         sleep(QUERY_TIME / 2).await;
         fixture.registry.dispatch_disconnected();
         sleep(QUERY_TIME * 2).await;
@@ -174,9 +207,9 @@ mod tests {
         let fixture = start();
         let mut events = record_events(&fixture.registry);
 
-        fixture.registry.announce_online();
+        fixture.registry.announce_online(false);
         sleep(QUERY_TIME / 2).await;
-        fixture.registry.announce_online();
+        fixture.registry.announce_online(false);
         sleep(QUERY_TIME * 3).await;
 
         assert_eq!(fixture.queries.load(Ordering::SeqCst), 2);
@@ -187,7 +220,7 @@ mod tests {
     async fn does_not_query_without_connected_callback() {
         let fixture = start();
 
-        fixture.registry.announce_online();
+        fixture.registry.announce_online(false);
         sleep(QUERY_TIME * 2).await;
 
         assert_eq!(fixture.queries.load(Ordering::SeqCst), 0);

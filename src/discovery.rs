@@ -15,8 +15,11 @@
 //! - `tele/+/LWT` - Last Will Testament messages (device online/offline status)
 //! - `tele/+/STATE` - Periodic state messages from devices
 //!
-//! When a device publishes to these topics, its topic name is extracted and
-//! used to create a fully configured [`Device`] instance.
+//! The broker retains the LWT message of each Tasmota device, so devices are
+//! found without sending them any command, even if they are switched off.
+//!
+//! [`MqttBroker::discover_topics`] returns the topics found.
+//! [`MqttBroker::discover_devices`] also creates a [`Device`] for each new one.
 //!
 //! # Examples
 //!
@@ -71,21 +74,29 @@
 //! # }
 //! ```
 
-use std::collections::HashSet;
-use std::sync::Arc;
 use std::time::Duration;
-
-use paho_mqtt::QoS;
-use tokio::sync::RwLock;
 
 use crate::credentials::Credentials;
 use crate::device::Device;
-use crate::error::{Error, ProtocolError};
+use crate::error::Error;
 use crate::protocol::{MqttBroker, SharedMqttClient};
 use crate::state::DeviceState;
 
 /// Default discovery timeout.
 const DEFAULT_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A device topic found on a broker.
+///
+/// Returned by [`MqttBroker::discover_topics`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DiscoveredTopic {
+    /// The device topic, as expected by [`MqttBroker::device`].
+    pub topic: String,
+    /// Whether the device is online, according to its LWT message. `None` if
+    /// none was received.
+    pub online: Option<bool>,
+}
 
 /// Options for standalone MQTT device discovery.
 ///
@@ -182,17 +193,60 @@ impl DiscoveryOptions {
 }
 
 impl MqttBroker {
-    /// Discovers Tasmota devices on this broker.
+    /// Finds the topics of the Tasmota devices on this broker.
+    ///
+    /// This only listens: it sends no command, creates no device and does not
+    /// affect the devices already followed, whose topics are part of the result.
+    /// Topics are sorted.
+    ///
+    /// Devices that are switched off are found as well, since the broker retains
+    /// their last announcement. This also applies to devices removed long ago,
+    /// until that message is deleted from the broker. A device without a
+    /// retained announcement is only found if it publishes its periodic state
+    /// before the timeout.
+    ///
+    /// Two discoveries on the same broker run one after the other.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if subscription to discovery topics fails.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// # async fn example(broker: tasmor_lib::MqttBroker) -> tasmor_lib::Result<()> {
+    /// for found in broker.discover_topics(Duration::from_secs(2)).await? {
+    ///     println!("{} (online: {:?})", found.topic, found.online);
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn discover_topics(&self, timeout: Duration) -> Result<Vec<DiscoveredTopic>, Error> {
+        let discovery = self.start_discovery().await?;
+        tokio::time::sleep(timeout).await;
+        let topics: Vec<_> = discovery
+            .finish()
+            .into_iter()
+            .map(|(topic, online)| DiscoveredTopic { topic, online })
+            .collect();
+        tracing::info!(count = topics.len(), "Discovered device topics");
+        Ok(topics)
+    }
+
+    /// Discovers new Tasmota devices on this broker.
     ///
     /// This method listens for Tasmota device announcements and returns
     /// ready-to-use [`Device`] instances with their initial state.
     ///
     /// # Discovery Process
     ///
-    /// 1. Subscribes to wildcard topics (`tele/+/LWT`, `tele/+/STATE`)
-    /// 2. Collects device topics from incoming messages during the timeout period
-    /// 3. Creates a [`Device`] instance for each discovered topic
-    /// 4. Queries each device for capabilities and initial state
+    /// 1. Finds the device topics, like [`discover_topics`](Self::discover_topics)
+    /// 2. Leaves out topics that a device already follows on this broker, and
+    ///    devices announced as offline
+    /// 3. Creates a [`Device`] instance for each remaining topic, and queries its
+    ///    capabilities and initial state
     ///
     /// # Arguments
     ///
@@ -232,68 +286,16 @@ impl MqttBroker {
         &self,
         timeout: Duration,
     ) -> Result<Vec<(Device<SharedMqttClient>, DeviceState)>, Error> {
-        tracing::info!(
-            host = %self.host(),
-            port = %self.port(),
-            timeout_secs = timeout.as_secs(),
-            "Starting MQTT device discovery"
-        );
-
-        // Subscribe to wildcard topics for discovery
-        // tele/+/LWT - Last Will Testament (online/offline status)
-        // tele/+/STATE - Periodic state updates
-        // stat/+/STATUS - Response to Status command
-        self.client()
-            .subscribe("tele/+/LWT", QoS::AtMostOnce)
-            .await
-            .map_err(ProtocolError::from)?;
-
-        self.client()
-            .subscribe("tele/+/STATE", QoS::AtMostOnce)
-            .await
-            .map_err(ProtocolError::from)?;
-
-        self.client()
-            .subscribe("stat/+/STATUS", QoS::AtMostOnce)
-            .await
-            .map_err(ProtocolError::from)?;
-
-        tracing::debug!("Subscribed to discovery topics");
-
-        // Trigger all devices to respond by sending Status command to default group topic
-        // Tasmota devices have "tasmotas" as default GroupTopic1
-        self.client()
-            .publish(paho_mqtt::Message::new(
-                "cmnd/tasmotas/Status",
-                "0",
-                QoS::AtMostOnce,
-            ))
-            .await
-            .map_err(ProtocolError::from)?;
-
-        tracing::debug!("Sent broadcast Status command to trigger device responses");
-
-        // Collect device topics during the timeout period
-        let topics = self.collect_device_topics(timeout).await;
-
-        // Unsubscribe from discovery topics
-        let _ = self.client().unsubscribe("tele/+/LWT").await;
-        let _ = self.client().unsubscribe("tele/+/STATE").await;
-        let _ = self.client().unsubscribe("stat/+/STATUS").await;
-
-        tracing::info!(count = topics.len(), "Discovered device topics");
-
-        if topics.is_empty() {
-            return Ok(Vec::new());
-        }
+        let mut topics = self.discover_topics(timeout).await?;
+        topics.retain(|found| found.online != Some(false) && !self.is_followed(&found.topic));
 
         // Create devices for each discovered topic
         let mut devices = Vec::with_capacity(topics.len());
 
-        for topic in topics {
+        for DiscoveredTopic { topic, .. } in topics {
             tracing::debug!(topic = %topic, "Creating device for discovered topic");
 
-            match self.create_device_for_topic(&topic).await {
+            match self.device(&topic).build().await {
                 Ok(device_and_state) => {
                     tracing::info!(topic = %topic, "Successfully created device");
                     devices.push(device_and_state);
@@ -310,39 +312,6 @@ impl MqttBroker {
         );
 
         Ok(devices)
-    }
-
-    /// Collects device topics by monitoring MQTT messages.
-    async fn collect_device_topics(&self, timeout: Duration) -> HashSet<String> {
-        // Start discovery mode - the broker will send discovered topics to this channel
-        let mut discovery_rx = self.start_discovery().await;
-        let discovered_topics: Arc<RwLock<HashSet<String>>> = Arc::new(RwLock::new(HashSet::new()));
-
-        // Spawn a task to collect topics from the channel
-        let topics_clone = discovered_topics.clone();
-        let collector = tokio::spawn(async move {
-            while let Some(topic) = discovery_rx.recv().await {
-                topics_clone.write().await.insert(topic);
-            }
-        });
-
-        // Wait for the timeout period
-        tokio::time::sleep(timeout).await;
-
-        // Stop discovery mode and wait for collector to finish
-        self.stop_discovery().await;
-        collector.abort();
-
-        discovered_topics.read().await.clone()
-    }
-
-    /// Creates a Device for a discovered topic using the shared broker connection.
-    async fn create_device_for_topic(
-        &self,
-        topic: &str,
-    ) -> Result<(Device<SharedMqttClient>, DeviceState), Error> {
-        // Use the broker's shared connection via device()
-        self.device(topic).build().await
     }
 }
 

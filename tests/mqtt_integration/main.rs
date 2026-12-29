@@ -8,6 +8,7 @@
 #![cfg(feature = "mqtt")]
 
 mod connection;
+mod discovery;
 mod events;
 mod fake_broker;
 mod ownership;

@@ -19,6 +19,8 @@ pub(super) struct IncomingMessage {
     pub(super) session: u64,
     pub(super) topic: String,
     pub(super) payload: String,
+    /// Whether the broker had stored the message before the subscription.
+    pub(super) retained: bool,
 }
 
 /// Forwards a message into the bounded bridge channel without blocking.
@@ -82,7 +84,7 @@ pub(super) async fn run_event_loop(
                 payload = %message.payload,
                 "MQTT message received"
             );
-            broker.route_message(&message.topic, message.payload).await;
+            broker.route_message(message);
         }
     }
     tracing::info!("MQTT broker event loop ended");
@@ -97,6 +99,7 @@ mod tests {
             session: 1,
             topic: "tele/lamp/STATE".to_string(),
             payload: "{}".to_string(),
+            retained: false,
         }
     }
 

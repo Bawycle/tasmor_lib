@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use tokio::sync::{Mutex, RwLock, mpsc, watch};
+use tokio::sync::{Mutex, mpsc, watch};
 
 use crate::credentials::Credentials;
 use crate::error::ProtocolError;
@@ -258,7 +258,8 @@ impl MqttBrokerBuilder {
             topic_operations: Mutex::new(()),
             config: self.config,
             connection: Arc::clone(&connection),
-            discovery_tx: RwLock::new(None),
+            discovery: Mutex::new(()),
+            discovered: parking_lot::Mutex::new(None),
             dropped_events: Arc::clone(&dropped_events),
         };
         let broker = MqttBroker {
@@ -343,6 +344,7 @@ fn register_callbacks(
                     session,
                     topic: msg.topic().to_string(),
                     payload: msg.payload_str().into_owned(),
+                    retained: msg.retained(),
                 },
                 &drop_counter,
             );

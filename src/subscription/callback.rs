@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use parking_lot::RwLock;
+#[cfg(feature = "mqtt")]
 use tokio::sync::watch;
 
 use crate::state::{DeviceState, StateChange};
@@ -123,6 +124,18 @@ pub struct EnergyData {
     pub frequency: Option<f32>,
 }
 
+/// What is known of a device's presence on the broker.
+#[cfg(feature = "mqtt")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Availability {
+    /// No announcement received since the connection to the broker.
+    Unknown,
+    /// The device announced itself.
+    Online,
+    /// The device left, or the broker lost it.
+    Offline,
+}
+
 /// Registry for managing device subscription callbacks.
 ///
 /// This is an internal type used by devices to store and dispatch callbacks.
@@ -157,7 +170,8 @@ pub struct CallbackRegistry {
     /// Generic state change callbacks (receives all changes).
     state_changed_callbacks: RwLock<HashMap<SubscriptionId, StateChangedCallback>>,
     /// Last known availability of the device, watched to dispatch connected events.
-    availability: watch::Sender<bool>,
+    #[cfg(feature = "mqtt")]
+    availability: watch::Sender<Availability>,
 }
 
 impl CallbackRegistry {
@@ -176,7 +190,8 @@ impl CallbackRegistry {
             disconnected_callbacks: RwLock::new(HashMap::new()),
             reconnected_callbacks: RwLock::new(HashMap::new()),
             state_changed_callbacks: RwLock::new(HashMap::new()),
-            availability: watch::Sender::new(false),
+            #[cfg(feature = "mqtt")]
+            availability: watch::Sender::new(Availability::Unknown),
         }
     }
 
@@ -495,15 +510,33 @@ impl CallbackRegistry {
     /// Records that the device announced itself as online.
     ///
     /// Every call is an event for the receivers of [`Self::watch_availability`],
-    /// even if the device was already online.
+    /// even if the device was already online: it may have restarted. The
+    /// exception is a `retained` announcement that repeats what is already
+    /// known. The broker sends those again to each new subscription.
     #[cfg(feature = "mqtt")]
-    pub(crate) fn announce_online(&self) {
-        self.availability.send_replace(true);
+    pub(crate) fn announce_online(&self, retained: bool) {
+        if retained && *self.availability.borrow() == Availability::Online {
+            return;
+        }
+        self.availability.send_replace(Availability::Online);
+    }
+
+    /// Records that the device went offline and dispatches the disconnected
+    /// event, unless a `retained` announcement repeats what is already known.
+    #[cfg(feature = "mqtt")]
+    pub(crate) fn announce_offline(&self, retained: bool) {
+        if retained && *self.availability.borrow() == Availability::Offline {
+            return;
+        }
+        // Recorded first, so that a connected event still being prepared for an
+        // earlier announcement is abandoned instead of following this one.
+        self.availability.send_replace(Availability::Offline);
+        self.call_disconnected_callbacks();
     }
 
     /// Returns a receiver that observes the device going online and offline.
     #[cfg(feature = "mqtt")]
-    pub(crate) fn watch_availability(&self) -> watch::Receiver<bool> {
+    pub(crate) fn watch_availability(&self) -> watch::Receiver<Availability> {
         self.availability.subscribe()
     }
 
@@ -513,11 +546,16 @@ impl CallbackRegistry {
         !self.connected_callbacks.read().is_empty()
     }
 
-    /// Dispatches the disconnected event.
+    /// Dispatches the disconnected event after the loss of the broker.
+    ///
+    /// The availability of the device itself is unknown from then on.
     pub fn dispatch_disconnected(&self) {
-        // Recorded first, so that a connected event still being prepared for an
-        // earlier announcement is abandoned instead of following this one.
-        self.availability.send_replace(false);
+        #[cfg(feature = "mqtt")]
+        self.availability.send_replace(Availability::Unknown);
+        self.call_disconnected_callbacks();
+    }
+
+    fn call_disconnected_callbacks(&self) {
         let callbacks = self.disconnected_callbacks.read();
         for callback in callbacks.values() {
             callback();

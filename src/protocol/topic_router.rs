@@ -82,6 +82,13 @@ impl TopicRouter {
     ///
     /// Returns `true` if the message was successfully routed to a device.
     pub fn route(&self, topic: &str, payload: &str) -> bool {
+        self.route_message(topic, payload, false)
+    }
+
+    /// Routes an MQTT message, knowing whether the broker had stored it.
+    ///
+    /// A retained message may repeat what the device already announced.
+    pub(crate) fn route_message(&self, topic: &str, payload: &str, retained: bool) -> bool {
         // Parse topic: prefix/<device_topic>/<subtopic>
         let Some(parsed) = ParsedTopic::parse(topic) else {
             tracing::trace!(topic = %topic, "Ignoring unparseable topic");
@@ -104,7 +111,7 @@ impl TopicRouter {
         };
 
         // Parse the message and dispatch to callbacks
-        dispatch_message(&callbacks, &parsed, payload);
+        dispatch_message(&callbacks, &parsed, payload, retained);
         true
     }
 
@@ -169,7 +176,12 @@ impl TopicRouter {
 }
 
 /// Dispatches a parsed message to the device's callbacks.
-fn dispatch_message(callbacks: &CallbackRegistry, parsed: &ParsedTopic<'_>, payload: &str) {
+fn dispatch_message(
+    callbacks: &CallbackRegistry,
+    parsed: &ParsedTopic<'_>,
+    payload: &str,
+    retained: bool,
+) {
     match (parsed.prefix, parsed.subtopic) {
         // Power state response: stat/<topic>/POWER or stat/<topic>/POWER1-8
         ("stat", subtopic) if subtopic.starts_with("POWER") => {
@@ -234,11 +246,11 @@ fn dispatch_message(callbacks: &CallbackRegistry, parsed: &ParsedTopic<'_>, payl
         ("tele", "LWT") => match payload {
             "Online" => {
                 tracing::debug!(device = %parsed.device_topic, "Device came online");
-                callbacks.announce_online();
+                callbacks.announce_online(retained);
             }
             "Offline" => {
                 tracing::debug!(device = %parsed.device_topic, "Device went offline");
-                callbacks.dispatch_disconnected();
+                callbacks.announce_offline(retained);
             }
             _ => {}
         },
