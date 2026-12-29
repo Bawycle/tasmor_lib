@@ -7,6 +7,7 @@
 
 use serde::Deserialize;
 
+use crate::energy_measurements::EnergyMeasurements;
 use crate::error::ParseError;
 use crate::state::StateChange;
 use crate::types::TasmotaDateTime;
@@ -72,54 +73,67 @@ pub struct SensorData {
 /// Energy readings from a power monitoring device.
 ///
 /// Fields correspond to Tasmota's ENERGY telemetry output.
-/// All fields are optional as not all devices report all values.
+/// All fields are optional as not all devices report all values. A value that
+/// cannot be read is absent too.
+///
+/// With several meters, the values are those of the whole device: powers,
+/// currents and energies are added up, the voltage and the frequency are those
+/// of the first meter, and the power factor is computed from the total powers.
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(from = "EnergyMeasurements")]
 pub struct EnergyReading {
     /// Timestamp when total energy counting started.
     ///
     /// Format: ISO 8601 datetime string (e.g., "2024-01-15T10:30:00").
-    #[serde(rename = "TotalStartTime", default)]
     pub total_start_time: Option<String>,
 
     /// Total energy consumed today (in kWh).
-    #[serde(rename = "Today", default)]
     pub today: Option<f32>,
 
     /// Total energy consumed yesterday (in kWh).
-    #[serde(rename = "Yesterday", default)]
     pub yesterday: Option<f32>,
 
     /// Total energy consumed (in kWh).
-    #[serde(rename = "Total", default)]
     pub total: Option<f32>,
 
     /// Current power consumption (in Watts).
-    #[serde(rename = "Power", default)]
     pub power: Option<f32>,
 
     /// Apparent power (in VA).
-    #[serde(rename = "ApparentPower", default)]
     pub apparent_power: Option<f32>,
 
     /// Reactive power (in `VAr`).
-    #[serde(rename = "ReactivePower", default)]
     pub reactive_power: Option<f32>,
 
     /// Power factor (0-1).
-    #[serde(rename = "Factor", default)]
     pub factor: Option<f32>,
 
     /// Voltage (in Volts).
-    #[serde(rename = "Voltage", default)]
     pub voltage: Option<f32>,
 
     /// Current (in Amps).
-    #[serde(rename = "Current", default)]
     pub current: Option<f32>,
 
     /// Frequency (in Hz).
-    #[serde(rename = "Frequency", default)]
     pub frequency: Option<f32>,
+}
+
+impl From<EnergyMeasurements> for EnergyReading {
+    fn from(energy: EnergyMeasurements) -> Self {
+        Self {
+            total_start_time: energy.total_start_time,
+            today: energy.today,
+            yesterday: energy.yesterday,
+            total: energy.total,
+            power: energy.power,
+            apparent_power: energy.apparent_power,
+            reactive_power: energy.reactive_power,
+            factor: energy.factor,
+            voltage: energy.voltage,
+            current: energy.current,
+            frequency: energy.frequency,
+        }
+    }
 }
 
 /// Temperature sensor reading.

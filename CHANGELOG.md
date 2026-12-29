@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `StateChange::from(&energy)` converts the energy data returned by `Device::energy()`.
+
+### Changed
+
+- **Breaking:** the values of the energy data returned by `Device::energy()` and
+  `Device::reset_energy_total()` are optional, as are the results of
+  `power_factor_percent()`, `is_consuming()` and `estimated_daily_cost()`. A value that the
+  device does not report was `0`, and is now `None`. The same applies to the accessors of
+  `EnergyResponse` and to the state returned by `query_state()` and the builders.
+- `paho-mqtt` 0.14.2 or later is required. With 0.14.0, an incoming topic that is not valid
+  UTF-8 aborts the process.
+
+### Fixed
+
+- A failed connection to a broker no longer blocks every MQTT client of the process for good.
+  It happened when the broker answered or failed after the timeout of
+  `MqttBrokerBuilder::build()`, when that call was cancelled, and sometimes when the
+  connection was refused.
+- The measurements of a device with several meters are read, instead of being all ignored.
+  Powers, currents and energies are added up, the voltage and the frequency are those of the
+  first meter, and the power factor is computed from the total powers.
+- An energy value that cannot be read no longer hides the others. It is absent, with a warning
+  in the log.
+- The state returned by `query_state()` and the builders contains the AC frequency.
+
 ## [0.12.1] - 2026-12-29
 
 ### Fixed

@@ -11,6 +11,7 @@ mod connection;
 mod detached;
 mod detection;
 mod discovery;
+mod energy;
 mod events;
 mod fake_broker;
 mod ownership;

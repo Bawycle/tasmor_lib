@@ -1078,6 +1078,27 @@ mod device_energy_commands {
     }
 
     #[tokio::test]
+    async fn several_meters_are_added_up() {
+        let mock_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(query_param("cmnd", "Status 10"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "StatusSNS": {"ENERGY": {"Total": 1.5, "Power": [12, 30]}}
+            })))
+            .mount(&mock_server)
+            .await;
+
+        let device = create_energy_device(&mock_server).await;
+        let response = device.energy().await.unwrap();
+        let state = device.query_state().await.unwrap();
+
+        assert_eq!(response.power(), Some(42.0));
+        assert_eq!(response.total_energy(), Some(1.5));
+        assert_eq!(state.power_consumption(), Some(42.0));
+        assert_eq!(state.energy_total(), Some(1.5));
+    }
+
+    #[tokio::test]
     async fn energy_fails_without_capability() {
         let mock_server = MockServer::start().await;
 

@@ -5,6 +5,7 @@
 
 //! Energy monitoring response parsing.
 
+use crate::energy_measurements::EnergyMeasurements;
 use crate::state::StateChange;
 use crate::types::TasmotaDateTime;
 use serde::Deserialize;
@@ -125,53 +126,68 @@ pub struct SensorStatus {
 
 /// Energy monitoring data.
 ///
-/// A value that the device does not report is `None`, which is not the same as 0.
+/// A value that is not reported or cannot be read is `None`, which is not the
+/// same as 0.
+///
+/// With several meters, the values are those of the whole device: powers,
+/// currents and energies are added up, the voltage and the frequency are those
+/// of the first meter, and the power factor is computed from the total powers.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "PascalCase")]
+#[serde(from = "EnergyMeasurements")]
 pub struct EnergyData {
     /// Start time for total energy counting.
-    #[serde(default)]
     pub total_start_time: Option<TasmotaDateTime>,
 
     /// Total energy consumed in kWh.
-    #[serde(default)]
     pub total: Option<f32>,
 
     /// Yesterday's energy consumption in kWh.
-    #[serde(default)]
     pub yesterday: Option<f32>,
 
     /// Today's energy consumption in kWh.
-    #[serde(default)]
     pub today: Option<f32>,
 
     /// Current power consumption in Watts.
-    #[serde(default)]
     pub power: Option<f32>,
 
     /// Apparent power in `VA`.
-    #[serde(default)]
     pub apparent_power: Option<f32>,
 
     /// Reactive power in `VAr`.
-    #[serde(default)]
     pub reactive_power: Option<f32>,
 
     /// Power factor (0-1).
-    #[serde(default)]
     pub factor: Option<f32>,
 
     /// Voltage in Volts.
-    #[serde(default)]
     pub voltage: Option<f32>,
 
     /// Current in Amperes.
-    #[serde(default)]
     pub current: Option<f32>,
 
     /// AC frequency in Hz. Not reported by DC monitors.
-    #[serde(default)]
     pub frequency: Option<f32>,
+}
+
+impl From<EnergyMeasurements> for EnergyData {
+    fn from(energy: EnergyMeasurements) -> Self {
+        Self {
+            total_start_time: energy
+                .total_start_time
+                .as_deref()
+                .and_then(TasmotaDateTime::parse),
+            total: energy.total,
+            yesterday: energy.yesterday,
+            today: energy.today,
+            power: energy.power,
+            apparent_power: energy.apparent_power,
+            reactive_power: energy.reactive_power,
+            factor: energy.factor,
+            voltage: energy.voltage,
+            current: energy.current,
+            frequency: energy.frequency,
+        }
+    }
 }
 
 impl EnergyData {
