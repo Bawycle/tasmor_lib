@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of an unbounded one. This bounds memory under sustained load; overflow events are
   dropped (counted via `dropped_event_count()`) and logged at `WARN` rather than queued
   without limit. At typical load the channel utilization is negligible.
+- The primary repository moved from Codeberg to
+  [CodeFloe](https://codefloe.com/Bawycle/tasmor_lib).
 
 ### Fixed
 
@@ -261,16 +263,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - README with usage examples
   - CONTRIBUTING.md with development guidelines
 
-[Unreleased]: https://codeberg.org/Bawycle/tasmor_lib/compare/v0.10.0...HEAD
-[0.10.0]: https://codeberg.org/Bawycle/tasmor_lib/compare/v0.9.0...v0.10.0
-[0.9.0]: https://codeberg.org/Bawycle/tasmor_lib/compare/v0.8.0...v0.9.0
-[0.8.0]: https://codeberg.org/Bawycle/tasmor_lib/compare/v0.7.0...v0.8.0
-[0.7.0]: https://codeberg.org/Bawycle/tasmor_lib/compare/v0.6.0...v0.7.0
-[0.6.0]: https://codeberg.org/Bawycle/tasmor_lib/compare/v0.5.0...v0.6.0
-[0.5.0]: https://codeberg.org/Bawycle/tasmor_lib/compare/v0.4.1...v0.5.0
-[0.4.1]: https://codeberg.org/Bawycle/tasmor_lib/compare/v0.4.0...v0.4.1
-[0.4.0]: https://codeberg.org/Bawycle/tasmor_lib/compare/v0.3.0...v0.4.0
-[0.3.0]: https://codeberg.org/Bawycle/tasmor_lib/compare/v0.2.1...v0.3.0
-[0.2.1]: https://codeberg.org/Bawycle/tasmor_lib/compare/v0.2.0...v0.2.1
-[0.2.0]: https://codeberg.org/Bawycle/tasmor_lib/compare/v0.1.0...v0.2.0
-[0.1.0]: https://codeberg.org/Bawycle/tasmor_lib/releases/tag/v0.1.0
+[Unreleased]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.10.0...HEAD
+[0.10.0]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.9.0...v0.10.0
+[0.9.0]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.8.0...v0.9.0
+[0.8.0]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.7.0...v0.8.0
+[0.7.0]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.6.0...v0.7.0
+[0.6.0]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.5.0...v0.6.0
+[0.5.0]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.4.1...v0.5.0
+[0.4.1]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.4.0...v0.4.1
+[0.4.0]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.3.0...v0.4.0
+[0.3.0]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.2.1...v0.3.0
+[0.2.1]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.2.0...v0.2.1
+[0.2.0]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.1.0...v0.2.0
+[0.1.0]: https://codefloe.com/Bawycle/tasmor_lib/releases/tag/v0.1.0

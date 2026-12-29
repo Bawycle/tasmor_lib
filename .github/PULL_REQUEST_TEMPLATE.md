@@ -4,6 +4,6 @@
 
 Please submit your contribution on the primary repository:
 
-**[Codeberg - tasmor_lib](https://codeberg.org/Bawycle/tasmor_lib)**
+**[CodeFloe - tasmor_lib](https://codefloe.com/Bawycle/tasmor_lib)**
 
 Thank you for your interest in contributing!

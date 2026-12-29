@@ -30,7 +30,7 @@ Please be respectful and constructive in all interactions. We welcome contributo
 
 1. Clone the repository:
    ```bash
-   git clone https://codeberg.org/Bawycle/tasmor_lib.git
+   git clone https://codefloe.com/Bawycle/tasmor_lib.git
    cd tasmor_lib
    ```
 
