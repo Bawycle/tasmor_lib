@@ -56,7 +56,7 @@ mod topic_router;
 #[cfg(feature = "http")]
 pub use http::HttpConfig;
 #[cfg(feature = "mqtt")]
-pub use mqtt_broker::{MqttBroker, MqttBrokerBuilder};
+pub use mqtt_broker::{ConnectionStatus, MqttBroker, MqttBrokerBuilder};
 
 // Protocol clients - public because they're type parameters in Device<P>
 // Users typically don't import these directly; they use Device::http() or MqttBroker::device()

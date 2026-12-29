@@ -82,6 +82,10 @@ impl Light {
 #[derive(Default)]
 struct State {
     socket: Option<TcpStream>,
+    /// Connections accepted since the start.
+    accepted: usize,
+    /// Connections currently open.
+    open: usize,
     filters: BTreeSet<String>,
     retained: BTreeMap<String, String>,
     lights: BTreeMap<String, Light>,
@@ -147,6 +151,21 @@ impl FakeBroker {
         self.lock().commands.clone()
     }
 
+    /// Number of connections accepted since the start.
+    pub fn accepted_connections(&self) -> usize {
+        self.lock().accepted
+    }
+
+    /// Number of connections currently open.
+    pub fn open_connections(&self) -> usize {
+        self.lock().open
+    }
+
+    /// Whether the client currently subscribes to exactly this filter.
+    pub fn has_filter(&self, filter: &str) -> bool {
+        self.lock().filters.contains(filter)
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap()
     }
@@ -154,6 +173,8 @@ impl FakeBroker {
     fn accept(&self, socket: TcpStream) {
         let mut state = self.lock();
         state.socket = Some(socket.try_clone().unwrap());
+        state.accepted += 1;
+        state.open += 1;
         state.filters.clear();
         drop(state);
 
@@ -165,6 +186,7 @@ impl FakeBroker {
         while let Ok((header, body)) = read_packet(&mut socket) {
             self.handle(header, &body);
         }
+        self.lock().open -= 1;
     }
 
     fn handle(&self, header: u8, body: &[u8]) {

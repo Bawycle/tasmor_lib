@@ -6,11 +6,11 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use paho_mqtt::{AsyncClient, QoS};
-use tokio::sync::{Mutex, RwLock, mpsc};
+use tokio::sync::{Mutex, RwLock, mpsc, watch};
 
 use crate::error::{DeviceError, ProtocolError};
 use crate::protocol::TopicRouter;
@@ -19,6 +19,7 @@ use crate::subscription::CallbackRegistry;
 
 use super::builder::MqttBrokerBuilder;
 use super::config::MqttBrokerConfig;
+use super::connection::{ConnectionStatus, record_disconnected};
 
 /// The device that follows a topic.
 pub(super) struct DeviceSubscription {
@@ -41,11 +42,11 @@ pub(super) struct MqttBrokerInner {
     pub(super) topic_operations: Mutex<()>,
     /// Configuration used for this connection.
     pub(super) config: MqttBrokerConfig,
-    /// Connection status.
-    pub(super) connected: AtomicBool,
+    /// Connection status, shared with the paho callbacks that update it.
+    pub(super) connection: Arc<watch::Sender<ConnectionStatus>>,
     /// Channel for sending discovered device topics during discovery.
     pub(super) discovery_tx: RwLock<Option<mpsc::Sender<String>>>,
-    /// Count of broker events dropped because the bridge channel was full.
+    /// Count of messages dropped because the bridge channel was full.
     pub(super) dropped_events: Arc<AtomicU64>,
 }
 
@@ -71,7 +72,37 @@ impl MqttBroker {
     /// Returns whether the broker is currently connected.
     #[must_use]
     pub fn is_connected(&self) -> bool {
-        self.inner.connected.load(Ordering::Acquire)
+        self.inner.connection.borrow().is_connected()
+    }
+
+    /// Observes the connection to the broker, with or without devices.
+    ///
+    /// The receiver always gives the latest status. A loss is visible there
+    /// before the `on_disconnected` callbacks of the devices are called, which
+    /// tells the loss of the broker from the loss of a device. A return is
+    /// visible before the devices are subscribed again; use `on_reconnected` to
+    /// know when a device can be used.
+    ///
+    /// A loss followed quickly by a return may be seen as a single change. The
+    /// [`session`](ConnectionStatus::session) then differs from the previous one.
+    ///
+    /// Do not keep the value returned by `borrow()` for long: the connection
+    /// status cannot be updated in the meantime.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # async fn example(broker: tasmor_lib::MqttBroker) {
+    /// let mut connection = broker.watch_connection();
+    /// while connection.changed().await.is_ok() {
+    ///     let status = *connection.borrow_and_update();
+    ///     println!("Broker connected: {}", status.is_connected());
+    /// }
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn watch_connection(&self) -> watch::Receiver<ConnectionStatus> {
+        self.inner.connection.subscribe()
     }
 
     /// Returns the host address of the broker.
@@ -186,7 +217,7 @@ impl MqttBroker {
     /// reserved them in the meantime.
     async fn unsubscribe_from_device(&self, topic: &str) {
         let _operation = self.inner.topic_operations.lock().await;
-        if self.inner.subscriptions.read().contains_key(topic) {
+        if self.is_followed(topic) {
             return;
         }
         for filter in device_filters(topic) {
@@ -195,6 +226,11 @@ impl MqttBroker {
             }
         }
         tracing::debug!(device = %topic, "Unsubscribed from device topics");
+    }
+
+    /// Returns whether a device follows this topic.
+    fn is_followed(&self, topic: &str) -> bool {
+        self.inner.subscriptions.read().contains_key(topic)
     }
 
     /// Returns the devices being followed, without keeping the lock.
@@ -268,28 +304,44 @@ impl MqttBroker {
         }
     }
 
-    /// Resubscribes to all device topics after a reconnection.
+    /// Tells the devices about a change of the connection to the broker.
     ///
-    /// Called automatically when the MQTT connection is restored. Resubscribes
-    /// to all registered device topics and dispatches `on_reconnected` callbacks.
-    pub(super) async fn handle_reconnection(&self) {
-        let devices = self.followed_devices();
+    /// A new session means that the connection was lost, even if the loss itself
+    /// was not observed. Sessions are clean, so topics must be subscribed again.
+    pub(super) async fn handle_connection_change(
+        &self,
+        previous: ConnectionStatus,
+        current: ConnectionStatus,
+    ) {
+        let is_new_session = previous.session() != current.session();
+        if previous.is_connected() && (is_new_session || !current.is_connected()) {
+            tracing::warn!("MQTT connection lost");
+            self.dispatch_disconnected_all();
+        }
+        if is_new_session && current.is_connected() {
+            tracing::info!("MQTT broker reconnected, restoring subscriptions");
+            self.restore_subscriptions().await;
+        }
+    }
 
-        for (topic, subscription) in &devices {
-            if let Err(e) = self.subscribe_to_device(topic).await {
-                tracing::error!(device = %topic, error = %e, "Failed to resubscribe to device topics");
+    /// Resubscribes to all device topics and dispatches `on_reconnected` callbacks.
+    async fn restore_subscriptions(&self) {
+        for (topic, subscription) in self.followed_devices() {
+            {
+                let _operation = self.inner.topic_operations.lock().await;
+                if !self.is_followed(&topic) {
+                    continue;
+                }
+                if let Err(e) = self.subscribe_to_device(&topic).await {
+                    tracing::error!(device = %topic, error = %e, "Failed to resubscribe to device topics");
+                }
             }
             subscription.router.dispatch_reconnected_all();
         }
-
-        tracing::info!(
-            device_count = devices.len(),
-            "Reconnection complete, all devices notified"
-        );
     }
 
     /// Dispatches disconnection event to all registered devices.
-    pub(super) fn dispatch_disconnected_all(&self) {
+    fn dispatch_disconnected_all(&self) {
         for (topic, subscription) in self.followed_devices() {
             tracing::debug!(device = %topic, "Notifying device of disconnection");
             subscription.router.dispatch_disconnected_all();
@@ -318,7 +370,7 @@ impl MqttBroker {
             .await
             .map_err(ProtocolError::from)?;
 
-        self.inner.connected.store(false, Ordering::Release);
+        record_disconnected(&self.inner.connection);
         Ok(())
     }
 
@@ -329,8 +381,8 @@ impl MqttBroker {
         self.inner.subscriptions.read().len()
     }
 
-    /// Returns the number of broker events dropped because the internal
-    /// paho→Tokio bridge channel was full.
+    /// Returns the number of MQTT messages dropped because the internal
+    /// paho→Tokio bridge channel was full. Connection changes are never dropped.
     ///
     /// This is normally `0`. A non-zero value indicates the Tokio event loop
     /// could not drain incoming MQTT events fast enough — useful for diagnosing
@@ -354,16 +406,6 @@ impl MqttBroker {
     /// Stops discovery mode.
     pub(crate) async fn stop_discovery(&self) {
         *self.inner.discovery_tx.write().await = None;
-    }
-
-    /// Sets the connected flag.
-    pub(super) fn set_connected(&self, val: bool) {
-        self.inner.connected.store(val, Ordering::Release);
-    }
-
-    /// Atomically swaps the connected flag, returning the previous value.
-    pub(super) fn swap_connected(&self, val: bool) -> bool {
-        self.inner.connected.swap(val, Ordering::AcqRel)
     }
 }
 

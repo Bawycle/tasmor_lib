@@ -60,6 +60,9 @@
 //! the application should call [`query_state()`](crate::Device::query_state)
 //! to refresh the device state, as it may have changed during the disconnection.
 //!
+//! [`MqttBroker::watch_connection`] observes the connection itself, even without
+//! any device.
+//!
 //! ## Example: Handling Reconnection
 //!
 //! ```no_run
@@ -90,6 +93,7 @@
 mod broker;
 mod builder;
 mod config;
+mod connection;
 mod events;
 
 use std::time::Duration;
@@ -101,3 +105,4 @@ pub use broker::MqttBroker;
 pub(crate) use broker::TopicReservation;
 pub use builder::MqttBrokerBuilder;
 pub use config::MqttBrokerConfig;
+pub use connection::ConnectionStatus;

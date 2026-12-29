@@ -29,10 +29,15 @@ const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 type FollowedLight = Device<SharedMqttClient>;
 
 async fn connect(fake: &FakeBroker) -> MqttBroker {
+    connect_with_capacity(fake, 1024).await
+}
+
+async fn connect_with_capacity(fake: &FakeBroker, event_capacity: usize) -> MqttBroker {
     MqttBroker::builder()
         .host("127.0.0.1")
         .port(fake.port())
         .command_timeout(Duration::from_millis(500))
+        .event_channel_capacity(event_capacity)
         .build()
         .await
         .unwrap()

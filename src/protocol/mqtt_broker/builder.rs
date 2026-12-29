@@ -6,17 +6,18 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use tokio::sync::{Mutex, RwLock, mpsc};
+use tokio::sync::{Mutex, RwLock, mpsc, watch};
 
 use crate::credentials::Credentials;
 use crate::error::ProtocolError;
 
 use super::broker::{MqttBroker, MqttBrokerInner};
 use super::config::{MqttBrokerConfig, TlsConfig};
-use super::events::{BrokerEvent, handle_broker_events, try_forward};
+use super::connection::{ConnectionStatus, record_connected, record_disconnected};
+use super::events::{IncomingMessage, run_event_loop, try_forward};
 
 /// Global counter for generating unique client IDs.
 static BROKER_CLIENT_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -249,12 +250,14 @@ impl MqttBrokerBuilder {
         let dropped_events = Arc::new(AtomicU64::new(0));
         let event_channel_capacity = self.config.event_channel_capacity;
 
+        let connection = Arc::new(watch::Sender::new(ConnectionStatus::default()));
+
         let inner = MqttBrokerInner {
             client,
             subscriptions: parking_lot::RwLock::new(HashMap::new()),
             topic_operations: Mutex::new(()),
             config: self.config,
-            connected: AtomicBool::new(false),
+            connection: Arc::clone(&connection),
             discovery_tx: RwLock::new(None),
             dropped_events: Arc::clone(&dropped_events),
         };
@@ -265,17 +268,25 @@ impl MqttBrokerBuilder {
         // Bounded channel bridges paho C-thread callbacks into the Tokio event
         // loop. Callbacks use `try_forward` (non-blocking) so the C thread is
         // never blocked; overflow is dropped and counted via `dropped_events`.
-        let (event_tx, event_rx) = mpsc::channel::<BrokerEvent>(event_channel_capacity);
+        let (message_tx, message_rx) = mpsc::channel::<IncomingMessage>(event_channel_capacity);
+        register_callbacks(
+            &broker.inner.client,
+            message_tx,
+            &dropped_events,
+            &connection,
+        );
 
-        // Message and connection-lost callbacks (the reconnected callback is set
-        // later, after the initial connect, to avoid firing on first connect).
-        register_incoming_callbacks(&broker.inner.client, &event_tx, &dropped_events);
-
-        // Connect and wait with a user-defined timeout.
+        // Connect and wait with a user-defined timeout. The connected callback
+        // may run just after the connection completes, so wait for it as well.
         let timeout = broker.inner.config.connection_timeout;
-        match tokio::time::timeout(timeout, broker.inner.client.connect(conn_opts)).await {
-            Ok(Ok(_)) => {
-                broker.set_connected(true);
+        let mut connection_rx = connection.subscribe();
+        let connecting = async {
+            broker.inner.client.connect(conn_opts).await?;
+            let _ = connection_rx.wait_for(|status| status.session() > 0).await;
+            Ok::<_, paho_mqtt::Error>(())
+        };
+        match tokio::time::timeout(timeout, connecting).await {
+            Ok(Ok(())) => {
                 tracing::info!(
                     host = %broker.inner.config.host,
                     port = %broker.inner.config.port,
@@ -293,61 +304,56 @@ impl MqttBrokerBuilder {
             }
         }
 
-        // Set the reconnected callback only AFTER the initial connect completes,
-        // so it fires exclusively for subsequent reconnections by paho-mqtt's
-        // automatic-reconnect logic.
-        {
-            let tx = event_tx;
-            let drop_ctr = Arc::clone(&dropped_events);
-            broker.inner.client.set_connected_callback(move |_cli| {
-                try_forward(&tx, BrokerEvent::Reconnected, &drop_ctr);
-            });
-        }
-
-        let broker_clone = broker.clone();
-        tokio::spawn(async move {
-            handle_broker_events(event_rx, broker_clone).await;
-        });
+        // No device exists yet, so none has to be told about this connection.
+        let handled = *connection_rx.borrow_and_update();
+        // The loop must not keep the broker alive: dropping the last handle
+        // closes the connection and ends the loop.
+        tokio::spawn(run_event_loop(
+            message_rx,
+            connection_rx,
+            handled,
+            Arc::downgrade(&broker.inner),
+        ));
 
         Ok(broker)
     }
 }
 
-/// Wires the message and connection-lost paho callbacks that forward C-thread
-/// events into the bounded bridge channel.
+/// Wires the paho callbacks, which run on a C thread and must not block.
 ///
-/// Both callbacks capture cloned handles (`event_tx`, `dropped_events`) rather
-/// than the broker itself — capturing the broker would create an `Arc` cycle
-/// keeping the inner alive forever. The reconnected callback is registered
-/// separately, after the initial connect, so it does not fire on first connect.
-fn register_incoming_callbacks(
+/// Messages go to the bounded bridge channel. Connection changes update the
+/// connection status directly, so they cannot be lost.
+///
+/// The callbacks do not capture the broker itself: that would create an `Arc`
+/// cycle keeping the inner alive forever.
+fn register_callbacks(
     client: &paho_mqtt::AsyncClient,
-    event_tx: &mpsc::Sender<BrokerEvent>,
+    message_tx: mpsc::Sender<IncomingMessage>,
     dropped_events: &Arc<AtomicU64>,
+    connection: &Arc<watch::Sender<ConnectionStatus>>,
 ) {
-    {
-        let tx = event_tx.clone();
-        let drop_ctr = Arc::clone(dropped_events);
-        client.set_message_callback(move |_cli, msg| {
-            if let Some(msg) = msg {
-                try_forward(
-                    &tx,
-                    BrokerEvent::Message {
-                        topic: msg.topic().to_string(),
-                        payload: msg.payload_str().into_owned(),
-                    },
-                    &drop_ctr,
-                );
-            }
-        });
-    }
-    {
-        let tx = event_tx.clone();
-        let drop_ctr = Arc::clone(dropped_events);
-        client.set_connection_lost_callback(move |_cli| {
-            try_forward(&tx, BrokerEvent::ConnectionLost, &drop_ctr);
-        });
-    }
+    let drop_counter = Arc::clone(dropped_events);
+    let status = Arc::clone(connection);
+    client.set_message_callback(move |_cli, msg| {
+        if let Some(msg) = msg {
+            let session = status.borrow().session();
+            try_forward(
+                &message_tx,
+                IncomingMessage {
+                    session,
+                    topic: msg.topic().to_string(),
+                    payload: msg.payload_str().into_owned(),
+                },
+                &drop_counter,
+            );
+        }
+    });
+
+    let status = Arc::clone(connection);
+    client.set_connected_callback(move |_cli| record_connected(&status));
+
+    let status = Arc::clone(connection);
+    client.set_connection_lost_callback(move |_cli| record_disconnected(&status));
 }
 
 /// Builds the broker server URI from its config.
