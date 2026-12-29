@@ -33,9 +33,9 @@ use super::mqtt_broker::{MqttBroker, TopicReservation};
 ///
 /// # Disconnection
 ///
-/// When you're done with a device, call [`disconnect()`](Self::disconnect) to cleanly
-/// unsubscribe from MQTT topics. If `disconnect()` is not called, the `Drop`
-/// implementation will attempt a best-effort cleanup.
+/// When you're done with a device, call [`disconnect()`](Self::disconnect) to
+/// unsubscribe from its MQTT topics and wait for the result. Dropping the client
+/// releases the topic at once as well, and unsubscribes in the background.
 ///
 /// ```no_run
 /// # async fn example() -> tasmor_lib::Result<()> {

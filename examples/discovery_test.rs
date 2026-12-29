@@ -4,6 +4,7 @@
 //!
 //! This example demonstrates:
 //! - How to use `MqttBroker::discover_devices` to automatically find Tasmota devices
+//!   (those that are online; `discover_topics` also lists the others)
 //! - How to create devices manually with `broker.device(topic)`
 //! - **Connection pooling**: All devices share a single MQTT connection to the broker
 //!
@@ -89,6 +90,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!();
                 println!("Tips:");
                 println!("  - Make sure your Tasmota devices are connected to the MQTT broker");
+                println!("  - Devices that are switched off are left out");
                 println!("  - Try increasing the discovery timeout");
                 println!("  - Check that Tasmota devices have MQTT enabled and configured");
             } else {

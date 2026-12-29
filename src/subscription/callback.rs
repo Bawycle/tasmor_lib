@@ -285,7 +285,8 @@ impl CallbackRegistry {
         id
     }
 
-    /// Registers a callback for when the device becomes disconnected.
+    /// Registers a callback for when the device goes offline or the connection
+    /// to the broker is lost.
     pub fn on_disconnected<F>(&self, callback: F) -> SubscriptionId
     where
         F: Fn() + Send + Sync + 'static,
@@ -303,9 +304,9 @@ impl CallbackRegistry {
     /// are automatically resubscribed. Unlike `on_connected`, this callback
     /// does not receive a device state since the library does not retain state.
     ///
-    /// After receiving this callback, the application should call `query_state()`
-    /// to refresh the device state if needed, as the state may have changed
-    /// during the disconnection period.
+    /// The state may have changed during the disconnection. Devices that are
+    /// online also trigger `on_connected` with a fresh state; without such a
+    /// callback, the application should call `query_state()`.
     ///
     /// # Example
     ///

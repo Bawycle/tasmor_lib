@@ -149,6 +149,9 @@ impl MqttBroker {
     /// as they will all share a single MQTT connection instead of each creating
     /// their own.
     ///
+    /// A topic can be followed by one device at a time. Building a second one fails
+    /// with [`DeviceError::TopicInUse`], until the first is dropped or disconnected.
+    ///
     /// # Examples
     ///
     /// ```no_run

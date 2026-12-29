@@ -161,6 +161,13 @@
 //! # fn main() {}
 //! ```
 //!
+//! ## Devices That May Be Unreachable
+//!
+//! `build()` and `build_without_probe()` fail if the device does not answer. To
+//! create a device without contacting it, call `build_without_query()` with HTTP, or
+//! `build_detached()` with MQTT. The latter returns a `DetachedDevice`, whose
+//! callbacks report whether the device is online once it is attached.
+//!
 //! # HTTP vs MQTT: Choosing a Protocol
 //!
 //! This library supports two protocols for communicating with Tasmota devices.

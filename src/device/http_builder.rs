@@ -132,6 +132,9 @@ impl HttpDeviceBuilder {
     /// - Connection fails
     /// - Capability detection fails
     /// - Initial state query fails
+    ///
+    /// Use [`build_without_query`](Self::build_without_query) for a device that
+    /// may be unreachable.
     pub async fn build(self) -> Result<(Device<HttpClient>, DeviceState), Error> {
         let client = self.config.into_client().map_err(Error::Protocol)?;
 

@@ -56,9 +56,13 @@
 //!    [`on_reconnected`](crate::subscription::Subscribable::on_reconnected)
 //!    callback is triggered for all devices after topics are resubscribed.
 //!
-//! **Important**: The library does not retain device state. After a reconnection,
-//! the application should call [`query_state()`](crate::Device::query_state)
-//! to refresh the device state, as it may have changed during the disconnection.
+//! 5. **Fresh State**: The broker then sends the last announcement of each device
+//!    again. For those that are online, the state is queried and given to the
+//!    [`on_connected`](crate::subscription::Subscribable::on_connected) callbacks.
+//!
+//! **Important**: The library does not retain device state, which may have changed
+//! during the disconnection. Without an `on_connected` callback, the application
+//! should call [`query_state()`](crate::Device::query_state) after a reconnection.
 //!
 //! [`MqttBroker::watch_connection`] observes the connection itself, even without
 //! any device.
@@ -84,7 +88,12 @@
 //!
 //! // Handle reconnection
 //! device.on_reconnected(|| {
-//!     println!("Reconnected! Consider calling query_state()");
+//!     println!("Broker is back");
+//! });
+//!
+//! // Receive the state of the device once it is known again
+//! device.on_connected(|state| {
+//!     println!("Device is online, power: {:?}", state.power(1));
 //! });
 //! # Ok(())
 //! # }

@@ -1184,6 +1184,12 @@ impl<P: Protocol> Device<P> {
     /// from telemetry messages. Use [`crate::state::SystemInfo::uptime()`] to get the
     /// uptime as a [`std::time::Duration`].
     ///
+    /// # Relays and Light Mode
+    ///
+    /// The Status response also gives the state of every relay, and tells whether a
+    /// light uses its color or its white LEDs
+    /// ([`DeviceState::light_mode`](crate::state::DeviceState::light_mode)).
+    ///
     /// # Partial State
     ///
     /// A value the device refuses to give is absent from the returned state. The

@@ -9,7 +9,7 @@
 //! Tasmota device's current state. It tracks:
 //!
 //! - **Power state** for up to 8 relays (POWER1-POWER8)
-//! - **Light settings**: dimmer level, HSB color, color temperature
+//! - **Light settings**: dimmer level, HSB color, color temperature, light mode
 //! - **Energy readings**: voltage, current, power consumption, energy totals
 //! - **System info**: uptime, Wi-Fi signal strength, free memory (read-only)
 //! - **Identity**: firmware version, device name (near-immutable, read-only)
@@ -63,7 +63,7 @@ use super::StateChange;
 /// # Data Sources
 ///
 /// - **MQTT telemetry**: uptime and `wifi_rssi` from `tele/<topic>/STATE`
-/// - **HTTP status**: All fields from `Status 0` command
+/// - **Status query** (HTTP and MQTT): All fields from `Status 0` command
 ///
 /// # Examples
 ///
@@ -491,7 +491,8 @@ impl DeviceState {
 
     /// Gets whether the color or the white LEDs are in use.
     ///
-    /// `None` if the device did not tell, in particular if it does not have both.
+    /// `None` if the device did not tell, in particular if it has no white LEDs,
+    /// or if its brightness is 0.
     #[must_use]
     pub fn light_mode(&self) -> Option<LightMode> {
         self.light_mode

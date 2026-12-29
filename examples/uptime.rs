@@ -197,7 +197,7 @@ async fn run_mqtt_punctual_mode(args: &[String]) -> Result<(), Box<dyn std::erro
 /// The uptime is updated periodically by Tasmota via `tele/<topic>/STATE`.
 ///
 /// Note: Currently, the library exposes uptime via `on_connected` callback
-/// (which receives the initial `DeviceState`) and via `query_state()`.
+/// (which receives the state each time the device comes online) and via `query_state()`.
 /// For continuous telemetry monitoring, consider using `on_state_changed`.
 async fn run_mqtt_subscription_mode(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() < 4 {
@@ -258,27 +258,10 @@ async fn run_mqtt_subscription_mode(args: &[String]) -> Result<(), Box<dyn std::
         println!("[Disconnected] Device offline");
     });
 
-    // Subscribe to reconnection events
-    let device_clone = device.clone();
-    device.on_reconnected(move || {
-        println!("[Reconnected] Connection restored, querying fresh state...");
-
-        // Clone device for the async block
-        let dev = device_clone.clone();
-        tokio::spawn(async move {
-            match dev.query_state().await {
-                Ok(state) => {
-                    if let Some(uptime) = state.uptime() {
-                        println!(
-                            "[Refreshed] Uptime: {} ({} seconds)",
-                            format_uptime(uptime),
-                            uptime.as_secs()
-                        );
-                    }
-                }
-                Err(e) => println!("[Refreshed] Failed to query state: {e}"),
-            }
-        });
+    // Subscribe to reconnection events. No query is needed here: a device that is
+    // online also triggers `on_connected`, with a fresh state.
+    device.on_reconnected(|| {
+        println!("[Reconnected] Connection to the broker restored");
     });
 
     // Periodic uptime refresh every 60 seconds to demonstrate punctual queries

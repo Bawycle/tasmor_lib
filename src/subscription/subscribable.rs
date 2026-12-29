@@ -16,9 +16,9 @@ use crate::types::{ColorTemperature, Dimmer, HsbColor, PowerState, Scheme};
 /// Trait for types that support event subscriptions.
 ///
 /// This trait provides methods to subscribe to various device events.
-/// It is implemented for [`Device<SharedMqttClient>`](crate::Device) but **not** for
-/// [`Device<HttpClient>`](crate::Device). Calling subscription methods on an HTTP device
-/// is a compile-time error.
+/// It is implemented for [`Device<SharedMqttClient>`](crate::Device) and
+/// `DetachedDevice`, but **not** for [`Device<HttpClient>`](crate::Device). Calling
+/// subscription methods on an HTTP device is a compile-time error.
 ///
 /// # Type Safety
 ///
@@ -29,7 +29,7 @@ use crate::types::{ColorTemperature, Dimmer, HsbColor, PowerState, Scheme};
 ///
 /// // HTTP devices do NOT support subscriptions — compile-time error:
 /// let http_device: Device<HttpClient> = ...;
-/// http_device.on_power_changed(|idx, state| { /* ... */ }); // error[E0277]
+/// http_device.on_power_changed(|idx, state| { /* ... */ }); // error[E0599]
 /// ```
 ///
 /// # Examples
@@ -114,9 +114,13 @@ pub trait Subscribable {
     ///
     /// The callback is called each time the device announces itself as online
     /// (`tele/<topic>/LWT`), for example after a power cut, a restart or a Wi-Fi
-    /// loss. It receives the device state, queried after the announcement, so it
-    /// runs shortly after the device is back. Values the device did not report
-    /// in time are absent from that state.
+    /// loss. It is also called after the connection to the broker is restored, if
+    /// the broker retained an "Online" announcement.
+    ///
+    /// The callback receives the device state, queried after the announcement, so
+    /// it runs shortly after the device is back. Values the device did not report
+    /// are absent from that state. If the device answers nothing, the query is
+    /// repeated every 10 seconds or so while it is announced as online.
     ///
     /// If the device goes offline before its state is known, only
     /// [`on_disconnected`](Self::on_disconnected) callbacks are called.
@@ -129,7 +133,8 @@ pub trait Subscribable {
 
     /// Subscribes to disconnection events.
     ///
-    /// The callback is called when the device becomes unavailable.
+    /// The callback is called when the device goes offline, and when the
+    /// connection to the broker is lost. `MqttBroker::is_connected` tells which.
     fn on_disconnected<F>(&self, callback: F) -> SubscriptionId
     where
         F: Fn() + Send + Sync + 'static;
@@ -141,7 +146,9 @@ pub trait Subscribable {
     /// this callback is triggered.
     ///
     /// Unlike `on_connected`, this callback does not receive a device state
-    /// because the library does not cache state across reconnections. Call
+    /// because the library does not cache state across reconnections. A device
+    /// that is online also triggers [`on_connected`](Self::on_connected), with
+    /// its state. Without such a callback, call
     /// [`Device::query_state`](crate::Device::query_state) after this event to
     /// refresh the device state if needed.
     ///

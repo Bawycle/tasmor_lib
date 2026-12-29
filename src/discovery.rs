@@ -320,9 +320,9 @@ impl MqttBroker {
 /// This is a convenience function that connects to a broker, discovers devices,
 /// and returns both the broker connection and the discovered devices.
 ///
-/// The returned devices share the broker's MQTT connection, so you must keep
-/// the broker alive while using the devices. When you're done, call
-/// [`MqttBroker::disconnect`] to clean up.
+/// The returned devices share the broker's MQTT connection, which stays open as
+/// long as the broker or one of its devices exists. Call
+/// [`MqttBroker::disconnect`] to close it explicitly.
 ///
 /// # Arguments
 ///
@@ -331,8 +331,8 @@ impl MqttBroker {
 ///
 /// # Returns
 ///
-/// A tuple of `(MqttBroker, Vec<(Device, DeviceState)>)`. The broker must be kept
-/// alive while using the devices.
+/// A tuple of `(MqttBroker, Vec<(Device, DeviceState)>)`. Devices that are offline
+/// or do not answer are left out.
 ///
 /// # Errors
 ///

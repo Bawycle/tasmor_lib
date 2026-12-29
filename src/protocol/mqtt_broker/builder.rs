@@ -114,15 +114,17 @@ impl MqttBrokerBuilder {
         self
     }
 
-    /// Sets the capacity of the internal paho→Tokio event bridge channel
+    /// Sets the capacity of the internal paho→Tokio message channel
     /// (default: 1024).
     ///
-    /// Incoming MQTT messages and connection events are forwarded from paho's
-    /// C-thread callbacks into a bounded channel drained by the Tokio event
-    /// loop. When the channel is full, events are dropped (counted via
+    /// Incoming MQTT messages are forwarded from paho's C-thread callbacks into
+    /// a bounded channel drained by the Tokio event loop. When the channel is
+    /// full, messages are dropped (counted via
     /// [`MqttBroker::dropped_event_count`](crate::MqttBroker::dropped_event_count))
     /// rather than queued without bound. Raise this if you expect very high
     /// telemetry rates or large reconnection bursts.
+    ///
+    /// Connection changes do not use this channel, so they are never dropped.
     ///
     /// # Panics
     ///

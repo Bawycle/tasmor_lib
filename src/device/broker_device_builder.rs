@@ -82,6 +82,9 @@ impl<'a> BrokerDeviceBuilder<'a> {
     /// - Subscription to device topics fails
     /// - Capability detection fails
     /// - Initial state query fails
+    ///
+    /// Use [`build_detached`](Self::build_detached) for a device that may be
+    /// unreachable.
     pub async fn build(self) -> Result<(Device<SharedMqttClient>, DeviceState), Error> {
         let callbacks = Arc::new(CallbackRegistry::new());
         let client = SharedMqttClient::reserve(self.broker, self.topic, &callbacks)?;
@@ -138,7 +141,9 @@ impl<'a> BrokerDeviceBuilder<'a> {
     ///
     /// Returns error if another device already follows this topic
     /// ([`DeviceError::TopicInUse`](crate::error::DeviceError::TopicInUse)), if
-    /// subscription fails or if the state query fails.
+    /// subscription fails or if the device does not answer. Use
+    /// [`build_detached`](Self::build_detached) for a device that may be
+    /// unreachable.
     pub async fn build_without_probe(
         self,
     ) -> Result<(Device<SharedMqttClient>, DeviceState), Error> {

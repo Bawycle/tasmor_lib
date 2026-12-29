@@ -27,7 +27,7 @@ A modern, type-safe Rust library for controlling [Tasmota](https://tasmota.githu
 | Capability | Description |
 |------------|-------------|
 | Power control | On/Off/Toggle for single and multi-relay devices |
-| Lighting | Dimmer, color temperature (CCT), HSB color control |
+| Lighting | Dimmer, color temperature (CCT), HSB color control, color or white mode |
 | Energy monitoring | Power, voltage, current, energy consumption tracking |
 | Device status | Query firmware, network, and sensor information |
 | Transitions | Fade effects and duration control |
@@ -410,7 +410,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     device.on_reconnected(|| {
-        println!("Reconnected! Consider calling query_state() to refresh");
+        println!("Broker is back; on_connected follows with a fresh state");
     });
 
     // Keep the application running to receive callbacks
