@@ -329,6 +329,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+A value that the device does not report is `None`, which is not the same as 0. With several
+meters, the values are those of the whole device: powers, currents and energies are added up.
+
 ### Typed Responses
 
 All commands return typed responses for reliable parsing:

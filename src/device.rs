@@ -942,6 +942,10 @@ impl<P: Protocol> Device<P> {
     /// accumulated totals. Only available on devices with energy monitoring
     /// capabilities (e.g., smart plugs with power metering).
     ///
+    /// A value that the device does not report, or that cannot be read, is `None`.
+    /// With several meters, the values are those of the whole device: see
+    /// [`EnergyData`](crate::response::EnergyData).
+    ///
     /// # Errors
     ///
     /// Returns [`Error::Device`] with [`DeviceError::UnsupportedCapability`] if

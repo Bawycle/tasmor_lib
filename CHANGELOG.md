@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `StateChange::from(&energy)` converts the energy data returned by `Device::energy()`.
+- `response::EnergyData` and `response::SensorStatus`, the types of this data, are exported.
+  They can be named, and have a documentation page.
 
 ### Changed
 

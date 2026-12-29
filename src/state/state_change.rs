@@ -115,6 +115,9 @@ pub enum StateChange {
     ///
     /// Contains all energy-related readings. All fields are optional
     /// to allow partial updates from different telemetry sources.
+    ///
+    /// With several meters, the values are those of the whole device:
+    /// see [`EnergyReading`](crate::telemetry::EnergyReading).
     Energy {
         /// Power consumption in Watts.
         power: Option<f32>,

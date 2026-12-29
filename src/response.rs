@@ -55,7 +55,7 @@ mod status;
 
 pub use color::{ColorTemperatureResponse, HsbColorResponse};
 pub use dimmer::DimmerResponse;
-pub use energy::EnergyResponse;
+pub use energy::{EnergyData, EnergyResponse, SensorStatus};
 pub use fade::{FadeDurationResponse, FadeResponse, StartupFadeResponse};
 pub use power::PowerResponse;
 pub use rgb_color::RgbColorResponse;

@@ -295,6 +295,9 @@ impl DeviceIdentity {
 /// dimmer level, color settings, and energy readings. All fields are optional
 /// because state may not be known until the device reports it.
 ///
+/// With several meters, the energy readings are those of the whole device:
+/// see [`EnergyReading`](crate::telemetry::EnergyReading).
+///
 /// # Maximum Relays
 ///
 /// Tasmota supports up to 8 relays (POWER1-POWER8). The state tracks each

@@ -105,7 +105,8 @@ pub trait Subscribable {
 
     /// Subscribes to energy monitoring changes.
     ///
-    /// The callback is called whenever energy data changes.
+    /// The callback is called whenever energy data changes. With several meters, it
+    /// receives the values of the whole device: see [`EnergyData`].
     fn on_energy_changed<F>(&self, callback: F) -> SubscriptionId
     where
         F: Fn(EnergyData) + Send + Sync + 'static;

@@ -8,6 +8,8 @@
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::types::TasmotaDateTime;
+
 /// Measurements of a whole device, read from the `ENERGY` object.
 ///
 /// A device with several meters sends a list instead of a number for some
@@ -66,7 +68,12 @@ impl From<RawEnergy> for EnergyMeasurements {
             None => None,
         };
         Self {
-            total_start_time: read("TotalStartTime", raw.total_start_time),
+            // Checked here, so that an invalid date is reported like any other value.
+            total_start_time: read::<TasmotaDateTime>(
+                "TotalStartTime",
+                raw.total_start_time.clone(),
+            )
+            .and_then(|_| read("TotalStartTime", raw.total_start_time)),
             total: sum("Total", raw.total),
             yesterday: sum("Yesterday", raw.yesterday),
             today: sum("Today", raw.today),
@@ -179,6 +186,14 @@ mod tests {
         assert_eq!(energy.voltage, Some(230.0));
         assert_eq!(energy.current, Some(0.75));
         assert_eq!(energy.frequency, Some(50.0));
+    }
+
+    #[test]
+    fn an_invalid_start_time_is_absent() {
+        let energy = parse(r#"{"TotalStartTime":"yesterday","Total":3.5}"#);
+
+        assert_eq!(energy.total_start_time, None);
+        assert_eq!(energy.total, Some(3.5));
     }
 
     #[test]

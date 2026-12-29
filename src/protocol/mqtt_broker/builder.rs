@@ -76,6 +76,10 @@ impl MqttBrokerBuilder {
     }
 
     /// Sets the connection timeout (default: 10 seconds).
+    ///
+    /// The MQTT library cannot cancel an attempt. After this timeout, a thread
+    /// waits in the background for its end, usually about 30 seconds after its
+    /// start, and closes the connection if it succeeds.
     #[must_use]
     pub fn connection_timeout(mut self, duration: Duration) -> Self {
         self.config.connection_timeout = duration;

@@ -108,6 +108,9 @@ type ReconnectedCallback = Arc<dyn Fn() + Send + Sync>;
 type StateChangedCallback = Arc<dyn Fn(&StateChange) + Send + Sync>;
 
 /// Energy data passed to energy callbacks.
+///
+/// A value absent from the message is `None`. With several meters, the values are
+/// those of the whole device: see [`EnergyReading`](crate::telemetry::EnergyReading).
 #[derive(Debug, Clone)]
 pub struct EnergyData {
     /// Power consumption in Watts.
