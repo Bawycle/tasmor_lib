@@ -15,6 +15,7 @@
 //! - [`StateChange::Dimmer`] - Brightness level changes
 //! - [`StateChange::HsbColor`] - RGB color changes in HSB format
 //! - [`StateChange::ColorTemperature`] - White color temperature changes
+//! - [`StateChange::LightMode`] - Switch between color and white
 //! - [`StateChange::Scheme`] - Light scheme/effect changes
 //! - [`StateChange::WakeupDuration`] - Wakeup effect duration changes
 //! - [`StateChange::FadeEnabled`] - Fade transition enable/disable
@@ -57,8 +58,8 @@
 //! ```
 
 use crate::types::{
-    ColorTemperature, Dimmer, FadeDuration, HsbColor, PowerState, Scheme, TasmotaDateTime,
-    WakeupDuration,
+    ColorTemperature, Dimmer, FadeDuration, HsbColor, LightMode, PowerState, Scheme,
+    TasmotaDateTime, WakeupDuration,
 };
 
 /// Represents a change in device state.
@@ -76,6 +77,7 @@ use crate::types::{
 /// let change = StateChange::Power { index: 1, state: PowerState::On };
 /// ```
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
 pub enum StateChange {
     /// Power state changed for a specific relay.
     Power {
@@ -93,6 +95,9 @@ pub enum StateChange {
 
     /// Color temperature changed.
     ColorTemperature(ColorTemperature),
+
+    /// The color or the white LEDs are in use.
+    LightMode(LightMode),
 
     /// Light scheme/effect changed.
     Scheme(Scheme),
@@ -279,6 +284,7 @@ impl StateChange {
             Self::Dimmer(_)
                 | Self::HsbColor(_)
                 | Self::ColorTemperature(_)
+                | Self::LightMode(_)
                 | Self::Scheme(_)
                 | Self::WakeupDuration(_)
                 | Self::FadeEnabled(_)

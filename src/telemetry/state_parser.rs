@@ -13,7 +13,7 @@ use serde::de::{self, Deserializer};
 use crate::error::ParseError;
 use crate::state::StateChange;
 use crate::types::{
-    ColorTemperature, Dimmer, FadeDuration, HsbColor, PowerState, Scheme, parse_uptime,
+    ColorTemperature, Dimmer, FadeDuration, HsbColor, LightMode, PowerState, Scheme, parse_uptime,
 };
 
 /// Deserializes a boolean from either "ON"/"OFF" string or 0/1 integer.
@@ -281,6 +281,24 @@ impl TelemetryState {
         self.white
     }
 
+    /// Returns whether the color or the white LEDs are in use.
+    ///
+    /// Returns `None` if the message does not tell, for example if it only
+    /// contains the power state, or if the brightness is 0.
+    // Tasmota sets the brightness of the unused LEDs to 0: `White` is that of the
+    // white ones, and the third part of `HSBColor` that of the color ones.
+    #[must_use]
+    pub fn light_mode(&self) -> Option<LightMode> {
+        let white = self.white? > 0;
+        let color = self.hsb_color().is_some_and(|hsb| hsb.brightness() > 0);
+        match (color, white) {
+            (true, true) => Some(LightMode::Both),
+            (true, false) => Some(LightMode::Color),
+            (false, true) => Some(LightMode::White),
+            (false, false) => None,
+        }
+    }
+
     /// Returns whether fade is enabled.
     #[must_use]
     pub fn fade_enabled(&self) -> Option<bool> {
@@ -359,6 +377,11 @@ impl TelemetryState {
         // HSB Color
         if let Some(hsb) = self.hsb_color() {
             changes.push(StateChange::HsbColor(hsb));
+        }
+
+        // Light mode
+        if let Some(mode) = self.light_mode() {
+            changes.push(StateChange::LightMode(mode));
         }
 
         // Scheme
@@ -444,6 +467,32 @@ mod tests {
         let state: TelemetryState = serde_json::from_str(json).unwrap();
 
         assert_eq!(state.power(), Some(PowerState::On));
+    }
+
+    #[test]
+    fn light_mode_from_channel_brightness() {
+        let cases = [
+            (
+                r#"{"HSBColor":"0,100,50","White":0,"CT":153}"#,
+                Some(LightMode::Color),
+            ),
+            (
+                r#"{"HSBColor":"0,100,0","White":50,"CT":300}"#,
+                Some(LightMode::White),
+            ),
+            (
+                r#"{"HSBColor":"0,100,50","White":50}"#,
+                Some(LightMode::Both),
+            ),
+            (r#"{"White":50,"CT":300}"#, Some(LightMode::White)),
+            (r#"{"HSBColor":"0,100,0","White":0}"#, None),
+            (r#"{"HSBColor":"0,100,50"}"#, None),
+            (r#"{"POWER":"ON"}"#, None),
+        ];
+        for (json, expected) in cases {
+            let state: TelemetryState = serde_json::from_str(json).unwrap();
+            assert_eq!(state.light_mode(), expected, "{json}");
+        }
     }
 
     #[test]

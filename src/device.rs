@@ -1362,6 +1362,9 @@ fn apply_status(state: &mut DeviceState, status: &StatusResponse) {
         for (index, power) in runtime.all_power_states() {
             state.set_power(index, power);
         }
+        if let Some(mode) = runtime.light_mode() {
+            state.set_light_mode(mode);
+        }
     }
 
     let mut system_info = SystemInfo::new();

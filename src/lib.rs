@@ -325,8 +325,8 @@ pub use subscription::{Subscribable, SubscriptionId};
 
 // Value types (parameters for commands and state)
 pub use types::{
-    ColorTemperature, DateTimeParseError, Dimmer, FadeDuration, HsbColor, PowerIndex, PowerState,
-    RgbColor, Scheme, TasmotaDateTime, WakeupDuration,
+    ColorTemperature, DateTimeParseError, Dimmer, FadeDuration, HsbColor, LightMode, PowerIndex,
+    PowerState, RgbColor, Scheme, TasmotaDateTime, WakeupDuration,
 };
 
 /// Compiles the README examples as documentation tests.

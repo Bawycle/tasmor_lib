@@ -49,8 +49,8 @@
 use std::time::Duration;
 
 use crate::types::{
-    ColorTemperature, Dimmer, FadeDuration, HsbColor, PowerState, Scheme, TasmotaDateTime,
-    WakeupDuration,
+    ColorTemperature, Dimmer, FadeDuration, HsbColor, LightMode, PowerState, Scheme,
+    TasmotaDateTime, WakeupDuration,
 };
 
 use super::StateChange;
@@ -320,6 +320,8 @@ pub struct DeviceState {
     hsb_color: Option<HsbColor>,
     /// Color temperature in mireds (153-500).
     color_temperature: Option<ColorTemperature>,
+    /// Whether the color or the white LEDs are in use.
+    light_mode: Option<LightMode>,
     /// Light scheme/effect (0-4).
     scheme: Option<Scheme>,
     /// Wakeup duration in seconds (1-3000).
@@ -483,6 +485,26 @@ impl DeviceState {
     /// Clears the color temperature.
     pub fn clear_color_temperature(&mut self) {
         self.color_temperature = None;
+    }
+
+    // ========== Light Mode ==========
+
+    /// Gets whether the color or the white LEDs are in use.
+    ///
+    /// `None` if the device did not tell, in particular if it does not have both.
+    #[must_use]
+    pub fn light_mode(&self) -> Option<LightMode> {
+        self.light_mode
+    }
+
+    /// Sets the light mode.
+    pub fn set_light_mode(&mut self, mode: LightMode) {
+        self.light_mode = Some(mode);
+    }
+
+    /// Clears the light mode.
+    pub fn clear_light_mode(&mut self) {
+        self.light_mode = None;
     }
 
     // ========== Scheme ==========
@@ -829,6 +851,7 @@ impl DeviceState {
                     true
                 }
             }
+            StateChange::LightMode(mode) => self.light_mode.replace(*mode) != Some(*mode),
             StateChange::Scheme(scheme) => {
                 if self.scheme == Some(*scheme) {
                     false
@@ -1133,6 +1156,9 @@ mod tests {
         // Color temperature should also be set
         assert!(state.color_temperature().is_some());
         assert_eq!(state.color_temperature().unwrap().value(), 153);
+
+        // Both are reported, but the light is set to the color
+        assert_eq!(state.light_mode(), Some(LightMode::Color));
 
         // Fade should be enabled
         assert_eq!(state.fade_enabled(), Some(true));
@@ -1475,10 +1501,9 @@ mod tests {
     }
 
     #[test]
-    fn device_state_v0_10_json_deserializes_without_identity_field() {
-        // A DeviceState serialized before D-22 has no `identity` key.
-        // serde treats a missing Option field as None, so this must round-trip
-        // without error and yield identity() == None.
+    fn device_state_v0_10_json_deserializes_without_newer_fields() {
+        // A DeviceState serialized by an older version has no `identity` and no
+        // `light_mode` key. serde treats a missing Option field as None.
         let json = r#"{
             "power": [null, null, null, null, null, null, null, null],
             "dimmer": null,
@@ -1504,5 +1529,6 @@ mod tests {
 
         let state: DeviceState = serde_json::from_str(json).unwrap();
         assert!(state.identity().is_none());
+        assert!(state.light_mode().is_none());
     }
 }

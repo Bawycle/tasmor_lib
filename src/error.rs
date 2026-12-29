@@ -165,6 +165,7 @@ pub enum ParseError {
 
 /// Errors related to device operations.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum DeviceError {
     /// Device does not support the requested capability.
     #[error("device does not support {capability}")]

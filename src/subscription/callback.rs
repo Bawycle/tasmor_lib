@@ -462,7 +462,8 @@ impl CallbackRegistry {
                     callback(*scheme);
                 }
             }
-            StateChange::WakeupDuration(_)
+            StateChange::LightMode(_)
+            | StateChange::WakeupDuration(_)
             | StateChange::FadeEnabled(_)
             | StateChange::FadeDuration(_) => {
                 // These have no specific callbacks; changes are captured

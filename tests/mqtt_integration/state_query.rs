@@ -6,7 +6,7 @@
 //! Queries of the complete device state.
 
 use tasmor_lib::error::ProtocolError;
-use tasmor_lib::{Error, PowerState};
+use tasmor_lib::{Error, LightMode, PowerState};
 
 use crate::fake_broker::{FakeBroker, Light};
 use crate::{TOPIC, connect, follow};
@@ -54,4 +54,15 @@ async fn every_relay_is_part_of_the_state() {
         (3, PowerState::On),
     ];
     assert_eq!(state.all_power_states(), relays);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn light_mode_is_part_of_the_state() {
+    let fake = FakeBroker::start();
+    let runtime_state = r#"{"POWER":"ON","HSBColor":"0,100,0","White":42,"CT":300}"#;
+    fake.add_light(TOPIC, Light::new().with_runtime_state(runtime_state));
+
+    let (_device, state) = follow(&connect(&fake).await).await.unwrap();
+
+    assert_eq!(state.light_mode(), Some(LightMode::White));
 }

@@ -19,6 +19,7 @@
 //! | [`ColorTemperature`] | 153-500 mireds | White color temperature |
 //! | [`HsbColor`] | H:0-360, S:0-100, B:0-100 | Color in HSB format |
 //! | [`RgbColor`] | R:0-255, G:0-255, B:0-255 | Color in RGB format |
+//! | [`LightMode`] | Color/White/Both | Which LEDs of a color light are lit |
 //! | [`Scheme`] | 0-4 | Light effect (Single/Wakeup/Cycle/Random) |
 //! | [`WakeupDuration`] | 1-3000 seconds | Duration for wakeup effect |
 //! | [`FadeDuration`] | 0.5-20 seconds | Duration for fade transitions |
@@ -67,6 +68,7 @@
 mod color;
 mod datetime;
 mod dimmer;
+mod light_mode;
 mod power;
 mod rgb_color;
 mod scheme;
@@ -75,6 +77,7 @@ mod time;
 pub use color::{ColorTemperature, HsbColor};
 pub use datetime::{DateTimeParseError, TasmotaDateTime};
 pub use dimmer::Dimmer;
+pub use light_mode::LightMode;
 pub use power::{PowerIndex, PowerState};
 pub use rgb_color::RgbColor;
 pub use scheme::Scheme;
