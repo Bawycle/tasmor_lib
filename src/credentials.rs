@@ -13,8 +13,8 @@ use zeroize::Zeroizing;
 /// # Security
 ///
 /// This provides best-effort mitigation of CWE-316 (cleartext storage in memory)
-/// for Rust-owned copies. The underlying C libraries (`paho-mqtt`, `reqwest`) maintain
-/// their own copies that are outside Rust's control.
+/// for Rust-owned copies. The underlying libraries (the C library wrapped by
+/// `paho-mqtt`, and `reqwest`) maintain their own copies, which this type cannot erase.
 #[derive(Clone)]
 pub(crate) struct Credentials {
     username: Zeroizing<String>,

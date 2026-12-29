@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-TasmoR Lib is a Rust library for controlling Tasmota devices via MQTT and HTTP protocols. It provides a type-safe async API built on Tokio. Current version: 0.13.0 (pre-1.0, API may change).
+TasmoR Lib is a Rust library for controlling Tasmota devices via MQTT and HTTP protocols. It provides a type-safe async API built on Tokio. Pre-1.0: the API may change.
 
 ## Common Commands
 
@@ -22,6 +22,15 @@ cargo test module_name::
 # Test with only one protocol feature
 cargo test --no-default-features --features http
 cargo test --no-default-features --features mqtt
+
+# Lint with only one protocol feature (repeat with mqtt)
+cargo clippy --all-targets --no-default-features --features http -- -D warnings -W clippy::pedantic
+
+# Dependency advisories, licenses and sources (deny.toml)
+cargo deny check
+
+# Real devices: changes their state. Variables are listed at the top of the file.
+cargo test --test real_devices -- --ignored --test-threads=1
 
 # Documentation tests only
 cargo test --doc
@@ -46,7 +55,7 @@ Protocol choice is encoded in the type system — calling subscription methods o
 ### Device Layer (`src/device/`)
 
 `Device<P>` is generic over protocol. Builders:
-- `Device::http(addr)` → `HttpBuilder` → `Device<HttpClient>`
+- `Device::http(addr)` → `HttpDeviceBuilder` → `Device<HttpClient>`
 - `broker.device(topic)` → `BrokerDeviceBuilder` → `Device<SharedMqttClient>`
 
 Both builders support `build()` (auto-detect capabilities by querying the device) or `build_without_probe()` (user provides capabilities). Both return `(Device, DeviceState)`, and fail if the device does not answer. For a device that may be unreachable: `build_without_query()` (HTTP), or `build_detached()` (MQTT), which returns a `DetachedDevice` that accepts callbacks before `attach()` subscribes.
@@ -75,6 +84,11 @@ Typed response structs returned by device command methods — parsed from Tasmot
 
 Describes what a device supports (power channels, dimmer, CCT, RGB, energy monitoring). Predefined profiles: `basic()`, `neo_coolcam()`, `rgbcct_light()`, etc. Custom via `CapabilitiesBuilder`.
 
+### Other modules
+
+- `src/discovery.rs` (MQTT-only): finds devices from their retained LWT and their periodic `STATE` messages, without sending them a command.
+- `src/energy_measurements.rs`: the only reader of Tasmota's `ENERGY` object. A missing value is `None`, never `0`.
+
 ## Key Design Decisions
 
 - **Feature flags**: `http` and `mqtt` are both default-enabled. Code is conditionally compiled with `#[cfg(feature = "...")]`.
@@ -82,6 +96,9 @@ Describes what a device supports (power channels, dimmer, CCT, RGB, energy monit
 - **clippy::pedantic** is enabled as a warning in `Cargo.toml` lints section.
 - **Rust edition 2024**, MSRV 1.92.0 (pinned via `rust-toolchain.toml`).
 - Tests use `wiremock` for HTTP mocking and `approx` for float comparisons. `tests/mqtt_integration/` runs against an in-process fake broker. `tests/real_devices.rs` needs real hardware and is ignored by default.
+- `tests/mqtt_failed_connection.rs` stays a separate test binary: the bug it covers blocks the MQTT library for the whole process.
+- **Locks**: `parking_lot` for short synchronous sections, `tokio::sync::Mutex` when the guard is held across an `.await`. Not `std::sync` locks.
+- **Secrets**: credentials go through `Credentials` (zeroized, redacted in `Debug`). Never log them or derive `Debug` on a type that holds them raw.
 
 ## Code Quality Policy
 

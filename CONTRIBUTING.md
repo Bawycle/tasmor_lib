@@ -232,9 +232,9 @@ These tools are not installed by `rust-toolchain.toml` but are recommended for c
 cargo install cargo-tarpaulin
 cargo tarpaulin
 
-# Security audit
-cargo install cargo-audit
-cargo audit
+# Dependency advisories, licenses and sources (configured in deny.toml)
+cargo install cargo-deny
+cargo deny check
 ```
 
 ### Test Organization

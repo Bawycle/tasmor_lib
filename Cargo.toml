@@ -11,7 +11,7 @@ documentation = "https://docs.rs/tasmor_lib"
 readme = "README.md"
 keywords = ["tasmota", "mqtt", "home-automation", "iot", "smart-home"]
 categories = ["network-programming", "asynchronous"]
-exclude = [".claude/", ".github/", "CLAUDE.md", "GEMINI.md", "AGENTS.md", "TODO.md"]
+exclude = [".claude/", ".github/", "CLAUDE.md", "TODO.md"]
 
 [package.metadata.docs.rs]
 all-features = true
