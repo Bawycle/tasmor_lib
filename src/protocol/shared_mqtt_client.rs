@@ -135,29 +135,37 @@ impl SharedMqttClient {
         Ok(())
     }
 
-    /// Drains stale messages from the response channel before sending a new command.
-    async fn drain_stale_responses(&self) {
-        let mut rx = self.response_rx.lock().await;
-        let mut count = 0;
-        while rx.try_recv().is_ok() {
-            count += 1;
-        }
-        if count > 0 {
-            tracing::debug!(count, "Drained stale MQTT responses");
-        }
-    }
-
-    /// Collects responses according to the given response specification.
+    /// Sends a command and collects its responses according to the given specification.
     ///
     /// For single-response commands, waits for one message.
     /// For multi-response commands (like Status 0), collects multiple messages
     /// and merges them into a single JSON response.
-    async fn collect_command_responses(
+    ///
+    /// Tasmota responses do not identify the command they answer, so exchanges
+    /// with a device must not overlap. The response channel stays locked for the
+    /// whole exchange, which makes concurrent commands wait for their turn.
+    async fn exchange(
         &self,
+        command: &str,
+        payload: &str,
         spec: &ResponseSpec,
-    ) -> Result<String, ProtocolError> {
+    ) -> Result<CommandResponse, ProtocolError> {
         let mut rx = self.response_rx.lock().await;
-        collect_responses(&mut rx, spec, self.command_timeout).await
+        drain_stale_responses(&mut rx);
+        self.publish_command(command, payload).await?;
+        let body = collect_responses(&mut rx, spec, self.command_timeout).await?;
+        Ok(CommandResponse::new(body))
+    }
+}
+
+/// Discards messages received since the last exchange.
+fn drain_stale_responses(rx: &mut mpsc::Receiver<MqttMessage>) {
+    let mut count = 0;
+    while rx.try_recv().is_ok() {
+        count += 1;
+    }
+    if count > 0 {
+        tracing::debug!(count, "Drained stale MQTT responses");
     }
 }
 
@@ -170,11 +178,7 @@ impl Protocol for SharedMqttClient {
         let payload = command.mqtt_payload();
         let response_spec = command.response_spec();
 
-        self.drain_stale_responses().await;
-        self.publish_command(&cmd_name, &payload).await?;
-
-        let body = self.collect_command_responses(&response_spec).await?;
-        Ok(CommandResponse::new(body))
+        self.exchange(&cmd_name, &payload, &response_spec).await
     }
 
     async fn send_raw(&self, command: &str) -> Result<CommandResponse, ProtocolError> {
@@ -189,13 +193,8 @@ impl Protocol for SharedMqttClient {
             }
         };
 
-        self.drain_stale_responses().await;
-        self.publish_command(cmd_name, payload).await?;
-
-        let body = self
-            .collect_command_responses(&ResponseSpec::Single)
-            .await?;
-        Ok(CommandResponse::new(body))
+        self.exchange(cmd_name, payload, &ResponseSpec::Single)
+            .await
     }
 }
 

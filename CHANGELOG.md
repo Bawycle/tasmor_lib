@@ -26,6 +26,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dropped (counted via `dropped_event_count()`) and logged at `WARN` rather than queued
   without limit. At typical load the channel utilization is negligible.
 
+### Fixed
+
+- Concurrent commands sent to the same MQTT device no longer receive each other's
+  responses. Exchanges with a device are now serialized, so a command waits for the
+  previous one to complete or time out.
+
 ## [0.10.0] - 2026-06-06
 
 ### Added
