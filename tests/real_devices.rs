@@ -11,7 +11,8 @@
 //!
 //! # Environment Variables
 //!
-//! Required environment variables:
+//! Each test only needs the variables of the broker and devices it uses, and
+//! only for the protocol it uses. A test fails if one of them is missing.
 //!
 //! ## MQTT Broker
 //! - `MQTT_BROKER_IP` - Broker IP address
@@ -57,75 +58,66 @@ use tokio::time::sleep;
 // Test Configuration from Environment Variables
 // =============================================================================
 
-/// MQTT Broker configuration loaded from environment variables.
-struct BrokerConfig {
-    ip: String,
-    port: u16,
-    user: String,
-    password: String,
+/// Reads a variable that the running test needs.
+///
+/// Each variable is read only when it is used, so a partial configuration is
+/// enough for the tests that do not need the rest.
+fn required_var(name: &str) -> String {
+    env::var(name).unwrap_or_else(|_| panic!("{name} not set"))
 }
 
-impl BrokerConfig {
-    fn from_env() -> Self {
-        Self {
-            ip: env::var("MQTT_BROKER_IP").expect("MQTT_BROKER_IP not set"),
-            port: env::var("MQTT_BROKER_PORT")
-                .unwrap_or_else(|_| "1883".to_string())
-                .parse()
-                .expect("Invalid MQTT_BROKER_PORT"),
-            user: env::var("MQTT_USER").expect("MQTT_USER not set"),
-            password: env::var("MQTT_PASSWORD").expect("MQTT_PASSWORD not set"),
-        }
+/// The MQTT broker described by the `MQTT_*` variables.
+struct TestBroker;
+
+impl TestBroker {
+    fn ip() -> String {
+        required_var("MQTT_BROKER_IP")
+    }
+
+    fn port() -> u16 {
+        env::var("MQTT_BROKER_PORT")
+            .map_or(1883, |port| port.parse().expect("Invalid MQTT_BROKER_PORT"))
+    }
+
+    fn user() -> String {
+        required_var("MQTT_USER")
+    }
+
+    fn password() -> String {
+        required_var("MQTT_PASSWORD")
     }
 }
 
-/// Device configuration loaded from environment variables.
-struct DeviceConfig {
-    http_ip: String,
-    http_user: String,
-    http_password: String,
-    mqtt_topic: String,
-}
+/// A device described by the variables that start with this prefix.
+struct TestDevice(&'static str);
 
-impl DeviceConfig {
-    fn from_env(prefix: &str) -> Self {
-        Self {
-            http_ip: env::var(format!("{prefix}_HTTP_IP"))
-                .unwrap_or_else(|_| panic!("{prefix}_HTTP_IP not set")),
-            http_user: env::var(format!("{prefix}_HTTP_USER"))
-                .unwrap_or_else(|_| panic!("{prefix}_HTTP_USER not set")),
-            http_password: env::var(format!("{prefix}_HTTP_PASSWORD"))
-                .unwrap_or_else(|_| panic!("{prefix}_HTTP_PASSWORD not set")),
-            mqtt_topic: env::var(format!("{prefix}_MQTT_TOPIC"))
-                .unwrap_or_else(|_| panic!("{prefix}_MQTT_TOPIC not set")),
-        }
+impl TestDevice {
+    fn var(&self, name: &str) -> String {
+        required_var(&format!("{}_{name}", self.0))
+    }
+
+    fn http_ip(&self) -> String {
+        self.var("HTTP_IP")
+    }
+
+    fn http_user(&self) -> String {
+        self.var("HTTP_USER")
+    }
+
+    fn http_password(&self) -> String {
+        self.var("HTTP_PASSWORD")
+    }
+
+    fn mqtt_topic(&self) -> String {
+        self.var("MQTT_TOPIC")
     }
 }
 
-// Helper functions to load device configs
-fn cfg_broker() -> BrokerConfig {
-    BrokerConfig::from_env()
-}
-
-fn cfg_light_1() -> DeviceConfig {
-    DeviceConfig::from_env("LIGHT_1")
-}
-
-fn cfg_light_2() -> DeviceConfig {
-    DeviceConfig::from_env("LIGHT_2")
-}
-
-fn cfg_light_3() -> DeviceConfig {
-    DeviceConfig::from_env("LIGHT_3")
-}
-
-fn cfg_plug_1() -> DeviceConfig {
-    DeviceConfig::from_env("PLUG_1")
-}
-
-fn cfg_plug_2() -> DeviceConfig {
-    DeviceConfig::from_env("PLUG_2")
-}
+const LIGHT_1: TestDevice = TestDevice("LIGHT_1");
+const LIGHT_2: TestDevice = TestDevice("LIGHT_2");
+const LIGHT_3: TestDevice = TestDevice("LIGHT_3");
+const PLUG_1: TestDevice = TestDevice("PLUG_1");
+const PLUG_2: TestDevice = TestDevice("PLUG_2");
 
 // =============================================================================
 // HTTP Protocol Tests
@@ -141,9 +133,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn connect_to_light_with_auto_detection() {
-        let config = cfg_light_1();
-        let (device, initial_state) = Device::http(&config.http_ip)
-            .with_credentials(&config.http_user, &config.http_password)
+        let (device, initial_state) = Device::http(LIGHT_1.http_ip())
+            .with_credentials(LIGHT_1.http_user(), LIGHT_1.http_password())
             .build()
             .await
             .expect("Failed to connect to light");
@@ -161,8 +152,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn connect_to_plug_with_auto_detection() {
-        let (device, initial_state) = Device::http(cfg_plug_1().http_ip)
-            .with_credentials(cfg_plug_1().http_user, cfg_plug_1().http_password)
+        let (device, initial_state) = Device::http(PLUG_1.http_ip())
+            .with_credentials(PLUG_1.http_user(), PLUG_1.http_password())
             .build()
             .await
             .expect("Failed to connect to plug");
@@ -180,8 +171,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn connect_with_manual_capabilities() {
-        let (device, _) = Device::http(cfg_light_1().http_ip)
-            .with_credentials(cfg_light_1().http_user, cfg_light_1().http_password)
+        let (device, _) = Device::http(LIGHT_1.http_ip())
+            .with_credentials(LIGHT_1.http_user(), LIGHT_1.http_password())
             .with_capabilities(Capabilities::rgbcct_light())
             .build_without_probe()
             .await
@@ -198,8 +189,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn power_on_off_toggle_light() {
-        let (device, _) = Device::http(cfg_light_1().http_ip)
-            .with_credentials(cfg_light_1().http_user, cfg_light_1().http_password)
+        let (device, _) = Device::http(LIGHT_1.http_ip())
+            .with_credentials(LIGHT_1.http_user(), LIGHT_1.http_password())
             .build()
             .await
             .unwrap();
@@ -245,8 +236,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn power_control_plug() {
-        let (device, _) = Device::http(cfg_plug_2().http_ip)
-            .with_credentials(cfg_plug_2().http_user, cfg_plug_2().http_password)
+        let (device, _) = Device::http(PLUG_2.http_ip())
+            .with_credentials(PLUG_2.http_user(), PLUG_2.http_password())
             .build()
             .await
             .unwrap();
@@ -275,8 +266,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn get_full_status() {
-        let (device, _) = Device::http(cfg_light_1().http_ip)
-            .with_credentials(cfg_light_1().http_user, cfg_light_1().http_password)
+        let (device, _) = Device::http(LIGHT_1.http_ip())
+            .with_credentials(LIGHT_1.http_user(), LIGHT_1.http_password())
             .build()
             .await
             .unwrap();
@@ -293,8 +284,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn get_abbreviated_status() {
-        let (device, _) = Device::http(cfg_plug_1().http_ip)
-            .with_credentials(cfg_plug_1().http_user, cfg_plug_1().http_password)
+        let (device, _) = Device::http(PLUG_1.http_ip())
+            .with_credentials(PLUG_1.http_user(), PLUG_1.http_password())
             .build()
             .await
             .unwrap();
@@ -310,8 +301,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn dimmer_control() {
-        let (device, _) = Device::http(cfg_light_1().http_ip)
-            .with_credentials(cfg_light_1().http_user, cfg_light_1().http_password)
+        let (device, _) = Device::http(LIGHT_1.http_ip())
+            .with_credentials(LIGHT_1.http_user(), LIGHT_1.http_password())
             .build()
             .await
             .unwrap();
@@ -344,8 +335,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn dimmer_unsupported_on_plug() {
-        let (device, _) = Device::http(cfg_plug_1().http_ip)
-            .with_credentials(cfg_plug_1().http_user, cfg_plug_1().http_password)
+        let (device, _) = Device::http(PLUG_1.http_ip())
+            .with_credentials(PLUG_1.http_user(), PLUG_1.http_password())
             .build()
             .await
             .unwrap();
@@ -365,8 +356,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn color_temperature_control() {
-        let (device, _) = Device::http(cfg_light_2().http_ip)
-            .with_credentials(cfg_light_2().http_user, cfg_light_2().http_password)
+        let (device, _) = Device::http(LIGHT_2.http_ip())
+            .with_credentials(LIGHT_2.http_user(), LIGHT_2.http_password())
             .build()
             .await
             .unwrap();
@@ -402,8 +393,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn hsb_color_control() {
-        let (device, _) = Device::http(cfg_light_1().http_ip)
-            .with_credentials(cfg_light_1().http_user, cfg_light_1().http_password)
+        let (device, _) = Device::http(LIGHT_1.http_ip())
+            .with_credentials(LIGHT_1.http_user(), LIGHT_1.http_password())
             .build()
             .await
             .unwrap();
@@ -450,8 +441,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn rgb_color_control() {
-        let (device, _) = Device::http(cfg_light_3().http_ip)
-            .with_credentials(cfg_light_3().http_user, cfg_light_3().http_password)
+        let (device, _) = Device::http(LIGHT_3.http_ip())
+            .with_credentials(LIGHT_3.http_user(), LIGHT_3.http_password())
             .build()
             .await
             .unwrap();
@@ -478,8 +469,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn scheme_control() {
-        let (device, _) = Device::http(cfg_light_1().http_ip)
-            .with_credentials(cfg_light_1().http_user, cfg_light_1().http_password)
+        let (device, _) = Device::http(LIGHT_1.http_ip())
+            .with_credentials(LIGHT_1.http_user(), LIGHT_1.http_password())
             .build()
             .await
             .unwrap();
@@ -510,8 +501,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn wakeup_duration_control() {
-        let (device, _) = Device::http(cfg_light_1().http_ip)
-            .with_credentials(cfg_light_1().http_user, cfg_light_1().http_password)
+        let (device, _) = Device::http(LIGHT_1.http_ip())
+            .with_credentials(LIGHT_1.http_user(), LIGHT_1.http_password())
             .build()
             .await
             .unwrap();
@@ -543,8 +534,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn fade_control() {
-        let (device, _) = Device::http(cfg_light_2().http_ip)
-            .with_credentials(cfg_light_2().http_user, cfg_light_2().http_password)
+        let (device, _) = Device::http(LIGHT_2.http_ip())
+            .with_credentials(LIGHT_2.http_user(), LIGHT_2.http_password())
             .build()
             .await
             .unwrap();
@@ -590,8 +581,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn fade_at_startup_control() {
-        let (device, _) = Device::http(cfg_light_1().http_ip)
-            .with_credentials(cfg_light_1().http_user, cfg_light_1().http_password)
+        let (device, _) = Device::http(LIGHT_1.http_ip())
+            .with_credentials(LIGHT_1.http_user(), LIGHT_1.http_password())
             .build()
             .await
             .unwrap();
@@ -627,8 +618,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn energy_monitoring() {
-        let (device, _) = Device::http(cfg_plug_1().http_ip)
-            .with_credentials(cfg_plug_1().http_user, cfg_plug_1().http_password)
+        let (device, _) = Device::http(PLUG_1.http_ip())
+            .with_credentials(PLUG_1.http_user(), PLUG_1.http_password())
             .build()
             .await
             .unwrap();
@@ -654,8 +645,8 @@ mod http_protocol {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn energy_unsupported_on_light() {
-        let (device, _) = Device::http(cfg_light_1().http_ip)
-            .with_credentials(cfg_light_1().http_user, cfg_light_1().http_password)
+        let (device, _) = Device::http(LIGHT_1.http_ip())
+            .with_credentials(LIGHT_1.http_user(), LIGHT_1.http_password())
             .build()
             .await
             .unwrap();
@@ -676,8 +667,8 @@ mod http_protocol {
     async fn run_routine() {
         use tasmor_lib::command::Routine;
 
-        let (device, _) = Device::http(cfg_light_1().http_ip)
-            .with_credentials(cfg_light_1().http_user, cfg_light_1().http_password)
+        let (device, _) = Device::http(LIGHT_1.http_ip())
+            .with_credentials(LIGHT_1.http_user(), LIGHT_1.http_password())
             .build()
             .await
             .unwrap();
@@ -708,8 +699,8 @@ mod http_protocol {
     async fn run_color_routine() {
         use tasmor_lib::command::Routine;
 
-        let (device, _) = Device::http(cfg_light_3().http_ip)
-            .with_credentials(cfg_light_3().http_user, cfg_light_3().http_password)
+        let (device, _) = Device::http(LIGHT_3.http_ip())
+            .with_credentials(LIGHT_3.http_user(), LIGHT_3.http_password())
             .build()
             .await
             .unwrap();
@@ -748,17 +739,17 @@ mod mqtt_protocol {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn connect_to_broker() {
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .expect("Failed to connect to MQTT broker");
 
         println!(
             "Connected to MQTT broker at {}:{}",
-            cfg_broker().ip,
-            cfg_broker().port
+            TestBroker::ip(),
+            TestBroker::port()
         );
 
         broker.disconnect().await.unwrap();
@@ -768,15 +759,15 @@ mod mqtt_protocol {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn connect_to_device_via_mqtt() {
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
 
         let (device, initial_state) = broker
-            .device(cfg_light_1().mqtt_topic)
+            .device(LIGHT_1.mqtt_topic())
             .build()
             .await
             .expect("Failed to connect to device via MQTT");
@@ -797,18 +788,14 @@ mod mqtt_protocol {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn mqtt_power_control() {
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
 
-        let (device, _) = broker
-            .device(cfg_light_2().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (device, _) = broker.device(LIGHT_2.mqtt_topic()).build().await.unwrap();
 
         // Get initial state
         let initial = device.get_power().await.unwrap();
@@ -835,18 +822,14 @@ mod mqtt_protocol {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn power_change_subscription() {
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
 
-        let (device, _) = broker
-            .device(cfg_light_1().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (device, _) = broker.device(LIGHT_1.mqtt_topic()).build().await.unwrap();
 
         let callback_count = Arc::new(AtomicUsize::new(0));
         let count_clone = Arc::clone(&callback_count);
@@ -879,18 +862,14 @@ mod mqtt_protocol {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn dimmer_change_subscription() {
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
 
-        let (device, _) = broker
-            .device(cfg_light_1().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (device, _) = broker.device(LIGHT_1.mqtt_topic()).build().await.unwrap();
 
         let callback_count = Arc::new(AtomicUsize::new(0));
         let count_clone = Arc::clone(&callback_count);
@@ -925,18 +904,14 @@ mod mqtt_protocol {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn color_change_subscription() {
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
 
-        let (device, _) = broker
-            .device(cfg_light_3().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (device, _) = broker.device(LIGHT_3.mqtt_topic()).build().await.unwrap();
 
         let callback_count = Arc::new(AtomicUsize::new(0));
         let count_clone = Arc::clone(&callback_count);
@@ -981,18 +956,14 @@ mod mqtt_protocol {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn unsubscribe_callback() {
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
 
-        let (device, _) = broker
-            .device(cfg_light_1().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (device, _) = broker.device(LIGHT_1.mqtt_topic()).build().await.unwrap();
 
         let callback_count = Arc::new(AtomicUsize::new(0));
         let count_clone = Arc::clone(&callback_count);
@@ -1031,30 +1002,18 @@ mod mqtt_protocol {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn multiple_devices_same_broker() {
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
 
-        let (device1, _) = broker
-            .device(cfg_light_1().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (device1, _) = broker.device(LIGHT_1.mqtt_topic()).build().await.unwrap();
 
-        let (device2, _) = broker
-            .device(cfg_light_2().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (device2, _) = broker.device(LIGHT_2.mqtt_topic()).build().await.unwrap();
 
-        let (device3, _) = broker
-            .device(cfg_plug_1().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (device3, _) = broker.device(PLUG_1.mqtt_topic()).build().await.unwrap();
 
         println!("Device 1 topic: {}", device1.topic());
         println!("Device 2 topic: {}", device2.topic());
@@ -1085,18 +1044,14 @@ mod mqtt_protocol {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn mqtt_dimmer_control() {
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
 
-        let (device, _) = broker
-            .device(cfg_light_2().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (device, _) = broker.device(LIGHT_2.mqtt_topic()).build().await.unwrap();
 
         device.power_on().await.unwrap();
         sleep(Duration::from_millis(300)).await;
@@ -1125,18 +1080,14 @@ mod mqtt_protocol {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn mqtt_color_temperature_control() {
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
 
-        let (device, _) = broker
-            .device(cfg_light_1().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (device, _) = broker.device(LIGHT_1.mqtt_topic()).build().await.unwrap();
 
         device.power_on().await.unwrap();
         sleep(Duration::from_millis(300)).await;
@@ -1168,18 +1119,14 @@ mod mqtt_protocol {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn mqtt_fade_control() {
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
 
-        let (device, _) = broker
-            .device(cfg_light_2().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (device, _) = broker.device(LIGHT_2.mqtt_topic()).build().await.unwrap();
 
         // Get initial fade state
         let initial_fade = device.get_fade().await.unwrap();
@@ -1223,18 +1170,14 @@ mod mqtt_protocol {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn mqtt_scheme_control() {
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
 
-        let (device, _) = broker
-            .device(cfg_light_1().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (device, _) = broker.device(LIGHT_1.mqtt_topic()).build().await.unwrap();
 
         device.power_on().await.unwrap();
         sleep(Duration::from_millis(300)).await;
@@ -1271,18 +1214,14 @@ mod mqtt_protocol {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn mqtt_wakeup_duration_control() {
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
 
-        let (device, _) = broker
-            .device(cfg_light_1().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (device, _) = broker.device(LIGHT_1.mqtt_topic()).build().await.unwrap();
 
         // Get initial duration
         let initial = device.get_wakeup_duration().await.unwrap();
@@ -1317,18 +1256,14 @@ mod mqtt_protocol {
         use tasmor_lib::command::Routine;
 
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
 
-        let (device, _) = broker
-            .device(cfg_light_3().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (device, _) = broker.device(LIGHT_3.mqtt_topic()).build().await.unwrap();
 
         // Build a routine: turn on, set dimmer, wait, change color
         let routine = Routine::builder()
@@ -1358,18 +1293,14 @@ mod mqtt_protocol {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn mqtt_energy_monitoring() {
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
 
-        let (device, _) = broker
-            .device(cfg_plug_2().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (device, _) = broker.device(PLUG_2.mqtt_topic()).build().await.unwrap();
 
         let response = device.energy().await.unwrap();
         let energy = response.energy().expect("Should have energy data");
@@ -1391,18 +1322,14 @@ mod mqtt_protocol {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn device_disconnect_is_idempotent() {
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
 
-        let (device, _) = broker
-            .device(cfg_light_1().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (device, _) = broker.device(LIGHT_1.mqtt_topic()).build().await.unwrap();
 
         assert!(!device.is_disconnected());
 
@@ -1428,26 +1355,22 @@ mod cross_protocol {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn http_and_mqtt_see_same_state() {
         // Connect via HTTP
-        let (http_device, _) = Device::http(cfg_light_1().http_ip)
-            .with_credentials(cfg_light_1().http_user, cfg_light_1().http_password)
+        let (http_device, _) = Device::http(LIGHT_1.http_ip())
+            .with_credentials(LIGHT_1.http_user(), LIGHT_1.http_password())
             .build()
             .await
             .unwrap();
 
         // Connect via MQTT
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
 
-        let (mqtt_device, _) = broker
-            .device(cfg_light_1().mqtt_topic)
-            .build()
-            .await
-            .unwrap();
+        let (mqtt_device, _) = broker.device(LIGHT_1.mqtt_topic()).build().await.unwrap();
 
         // Set state via HTTP
         http_device.power_on().await.unwrap();
@@ -1508,7 +1431,7 @@ mod error_handling {
     #[tokio::test]
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn http_wrong_credentials() {
-        let result = Device::http(cfg_light_1().http_ip)
+        let result = Device::http(LIGHT_1.http_ip())
             .with_credentials("wrong_user", "wrong_password")
             .build()
             .await;
@@ -1535,8 +1458,8 @@ mod error_handling {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn mqtt_wrong_credentials() {
         let result = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
             .credentials("wrong_user", "wrong_password")
             .build()
             .await;
@@ -1549,9 +1472,9 @@ mod error_handling {
     #[ignore = "requires real Tasmota devices; run with --ignored"]
     async fn mqtt_invalid_device_topic() {
         let broker = MqttBroker::builder()
-            .host(cfg_broker().ip)
-            .port(cfg_broker().port)
-            .credentials(cfg_broker().user, cfg_broker().password)
+            .host(TestBroker::ip())
+            .port(TestBroker::port())
+            .credentials(TestBroker::user(), TestBroker::password())
             .build()
             .await
             .unwrap();
