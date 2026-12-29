@@ -54,7 +54,7 @@ async fn http_device_retries_on_timeout() { ... }
 
 - Private implementation details that may change
 - Trivial getters/setters with no logic
-- Third-party library behavior (wiremock, rumqttc)
+- Third-party library behavior (wiremock, paho-mqtt)
 
 ## Commands
 

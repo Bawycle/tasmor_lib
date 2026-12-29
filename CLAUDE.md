@@ -36,7 +36,9 @@ cargo doc --no-deps --open
 
 Two protocol backends behind a unified `Device` API:
 - **HTTP** (`http.rs`): Stateless request/response via reqwest. No event subscriptions.
-- **MQTT** (`mqtt_broker.rs`, `shared_mqtt_client.rs`, `topic_router.rs`, `response_collector.rs`): Persistent pub/sub via rumqttc. Supports real-time event subscriptions. Multiple devices share a single broker connection.
+- **MQTT** (`mqtt_broker.rs`, `shared_mqtt_client.rs`, `topic_router.rs`, `response_collector.rs`): Persistent pub/sub via `paho-mqtt`, a wrapper around a C library: building needs `cmake`, a C compiler and the OpenSSL development files (`libssl-dev`). Supports real-time event subscriptions. Multiple devices share a single broker connection.
+  - One event loop serves every device on a broker, so it must never wait on a single device.
+  - Tasmota responses do not identify the command they answer, so exchanges with a device are serialized.
 
 Protocol choice is encoded in the type system — calling subscription methods on HTTP devices is a compile-time error.
 
@@ -76,7 +78,7 @@ Describes what a device supports (power channels, dimmer, CCT, RGB, energy monit
 - **unsafe_code = "forbid"** at crate level.
 - **clippy::pedantic** is enabled as a warning in `Cargo.toml` lints section.
 - **Rust edition 2024**, MSRV 1.92.0 (pinned via `rust-toolchain.toml`).
-- Tests use `wiremock` for HTTP mocking and `approx` for float comparisons.
+- Tests use `wiremock` for HTTP mocking and `approx` for float comparisons. `tests/mqtt_integration.rs` runs against an in-process fake broker. `tests/real_devices.rs` needs real hardware and is ignored by default.
 
 ## Code Quality Policy
 
