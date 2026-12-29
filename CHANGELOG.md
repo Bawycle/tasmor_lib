@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other from the broker. The MQTT client identifier is now random (`tasmor_` followed by 16
   hexadecimal digits) instead of containing the process id. It is written to the log when
   the connection is made.
+- `StatusDeviceParameters::power` contains the current state of each relay, one bit per relay.
+  With several relays, the value was wrong: `11` instead of `3` with two relays on, and `0`
+  with four relays on. Nothing changes for a device with a single relay.
 
 ## [0.12.0] - 2026-12-29
 

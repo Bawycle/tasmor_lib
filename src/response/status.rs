@@ -61,6 +61,32 @@ where
     deserialize_string_or_number(deserializer).or(Ok(0))
 }
 
+/// Deserializes the state of the relays, one bit per relay.
+///
+/// Tasmota sends a string with one binary digit per relay (`"0101"`). Older
+/// versions send the same bits as a number (`5`). Only the first eight relays
+/// are kept.
+///
+/// An unreadable value gives 0 with a warning: it must not prevent reading the
+/// rest of the status.
+fn deserialize_relay_bits<'de, D>(deserializer: D) -> Result<u8, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    let bits = match &value {
+        serde_json::Value::String(digits) => u64::from_str_radix(digits, 2).ok(),
+        number => number.as_u64(),
+    };
+    Ok(bits.map_or_else(
+        || {
+            tracing::warn!(%value, "Unreadable relay state in the status");
+            0
+        },
+        |bits| bits.to_le_bytes()[0],
+    ))
+}
+
 /// Deserializes an i8 value that can be either a number or a string representation.
 fn deserialize_string_or_number_i8<'de, D>(deserializer: D) -> Result<i8, D::Error>
 where
@@ -388,8 +414,11 @@ pub struct StatusDeviceParameters {
     #[serde(default)]
     pub button_topic: String,
 
-    /// Power state on startup (0=Off, 1=On, 2=Toggle, 3=Last).
-    #[serde(default, deserialize_with = "deserialize_string_or_number_opt")]
+    /// Current state of the relays, one bit per relay: the lowest bit is relay 1.
+    ///
+    /// Relay `n` is on if `power & (1 << (n - 1)) != 0`. Relays after the eighth
+    /// are not included.
+    #[serde(default, deserialize_with = "deserialize_relay_bits")]
     pub power: u8,
 
     /// Power retention flag.
@@ -747,6 +776,42 @@ pub struct StatusTime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn power_from(json: &str) -> u8 {
+        let json = format!(r#"{{"Power":{json}}}"#);
+        serde_json::from_str::<StatusDeviceParameters>(&json)
+            .unwrap()
+            .power
+    }
+
+    #[test]
+    fn power_has_one_bit_per_relay() {
+        // One binary digit per relay, the last one for relay 1
+        assert_eq!(power_from(r#""0""#), 0);
+        assert_eq!(power_from(r#""1""#), 1);
+        assert_eq!(power_from(r#""10""#), 0b10);
+        assert_eq!(power_from(r#""0001""#), 0b0001);
+        assert_eq!(power_from(r#""1111""#), 0b1111);
+        assert_eq!(power_from(r#""11111111""#), 0b1111_1111);
+    }
+
+    #[test]
+    fn power_of_older_firmware_is_already_a_number() {
+        assert_eq!(power_from("0"), 0);
+        assert_eq!(power_from("11"), 0b1011);
+    }
+
+    #[test]
+    fn power_keeps_the_first_eight_relays() {
+        assert_eq!(power_from(r#""1000000010""#), 0b10);
+        assert_eq!(power_from("258"), 0b10);
+    }
+
+    #[test]
+    fn unreadable_power_does_not_prevent_reading_the_status() {
+        assert_eq!(power_from(r#""ON""#), 0);
+        assert_eq!(power_from("null"), 0);
+    }
 
     #[test]
     fn parse_status_response() {

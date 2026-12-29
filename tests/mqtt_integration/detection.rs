@@ -50,7 +50,7 @@ async fn absent_features_are_not_an_error() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_relay_is_detected() {
-    let names = r#"{"Status":{"Module":18,"FriendlyName":["A","B","C","D"]}}"#;
+    let names = r#"{"Status":{"Module":18,"FriendlyName":["A","B","C","D"],"Power":"1111"}}"#;
 
     let capabilities = detect(Light::new().with_status("", names)).await.unwrap();
 
