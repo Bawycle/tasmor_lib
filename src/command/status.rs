@@ -7,6 +7,7 @@
 //!
 //! This module provides commands for querying device status information.
 
+#[cfg(feature = "mqtt")]
 use std::time::Duration;
 
 use crate::command::Command;
@@ -188,6 +189,7 @@ impl Default for StatusCommand {
 }
 
 /// Default timeout for collecting multi-message MQTT responses.
+#[cfg(feature = "mqtt")]
 const MULTI_RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl Command for StatusCommand {

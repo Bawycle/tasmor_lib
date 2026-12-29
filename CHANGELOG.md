@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   previous one to complete or time out.
 - Results received while no command is in progress, such as those caused by a device's
   physical button, no longer stop the delivery of all MQTT events after about 20 of them.
+- Unused constant warning when building without the `mqtt` feature.
 
 ## [0.10.0] - 2026-06-06
 
