@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use parking_lot::RwLock;
+use tokio::sync::watch;
 
 use crate::state::{DeviceState, StateChange};
 use crate::types::{ColorTemperature, Dimmer, HsbColor, PowerState, Scheme};
@@ -155,6 +156,8 @@ pub struct CallbackRegistry {
     reconnected_callbacks: RwLock<HashMap<SubscriptionId, ReconnectedCallback>>,
     /// Generic state change callbacks (receives all changes).
     state_changed_callbacks: RwLock<HashMap<SubscriptionId, StateChangedCallback>>,
+    /// Last known availability of the device, watched to dispatch connected events.
+    availability: watch::Sender<bool>,
 }
 
 impl CallbackRegistry {
@@ -173,6 +176,7 @@ impl CallbackRegistry {
             disconnected_callbacks: RwLock::new(HashMap::new()),
             reconnected_callbacks: RwLock::new(HashMap::new()),
             state_changed_callbacks: RwLock::new(HashMap::new()),
+            availability: watch::Sender::new(false),
         }
     }
 
@@ -253,7 +257,8 @@ impl CallbackRegistry {
 
     /// Registers a callback for when the device becomes connected.
     ///
-    /// The callback receives the initial device state.
+    /// The callback receives the device state, queried after the device
+    /// announced itself.
     pub fn on_connected<F>(&self, callback: F) -> SubscriptionId
     where
         F: Fn(&DeviceState) + Send + Sync + 'static,
@@ -479,7 +484,7 @@ impl CallbackRegistry {
         }
     }
 
-    /// Dispatches the connected event with the initial device state.
+    /// Dispatches the connected event with the device state.
     pub fn dispatch_connected(&self, state: &DeviceState) {
         let callbacks = self.connected_callbacks.read();
         for callback in callbacks.values() {
@@ -487,8 +492,32 @@ impl CallbackRegistry {
         }
     }
 
+    /// Records that the device announced itself as online.
+    ///
+    /// Every call is an event for the receivers of [`Self::watch_availability`],
+    /// even if the device was already online.
+    #[cfg(feature = "mqtt")]
+    pub(crate) fn announce_online(&self) {
+        self.availability.send_replace(true);
+    }
+
+    /// Returns a receiver that observes the device going online and offline.
+    #[cfg(feature = "mqtt")]
+    pub(crate) fn watch_availability(&self) -> watch::Receiver<bool> {
+        self.availability.subscribe()
+    }
+
+    /// Returns `true` if at least one connected callback is registered.
+    #[cfg(feature = "mqtt")]
+    pub(crate) fn has_connected_callbacks(&self) -> bool {
+        !self.connected_callbacks.read().is_empty()
+    }
+
     /// Dispatches the disconnected event.
     pub fn dispatch_disconnected(&self) {
+        // Recorded first, so that a connected event still being prepared for an
+        // earlier announcement is abandoned instead of following this one.
+        self.availability.send_replace(false);
         let callbacks = self.disconnected_callbacks.read();
         for callback in callbacks.values() {
             callback();

@@ -66,6 +66,8 @@
 mod broker_device_builder;
 #[cfg(feature = "http")]
 mod http_builder;
+#[cfg(feature = "mqtt")]
+mod online_watcher;
 
 // Builders are used internally (Device::http, broker.device) and returned to users.
 // They're pub(crate) because users access them via return types, not direct imports.
@@ -1418,12 +1420,61 @@ use crate::state::StateChange;
 #[cfg(feature = "mqtt")]
 use crate::subscription::{EnergyData, Subscribable, SubscriptionId};
 
+/// Time left to a device between its "Online" message and the first query.
+///
+/// Tasmota announces itself just before subscribing to its command topics, so a
+/// command sent immediately could be lost.
+#[cfg(feature = "mqtt")]
+const ONLINE_SETTLE_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
 #[cfg(feature = "mqtt")]
 impl Device<SharedMqttClient> {
     /// Registers the device's callbacks with the shared MQTT client for message routing.
     ///
+    /// Also starts the task that calls `on_connected` callbacks when the device
+    /// announces itself. That task only holds weak references, so it does not
+    /// keep a dropped device alive.
+    ///
     /// This is called automatically by the builder after device creation.
+    ///
+    /// # Panics
+    ///
+    /// Panics if called outside a Tokio runtime.
     pub(crate) fn register_callbacks(&self) {
+        let protocol = Arc::downgrade(&self.protocol);
+        let callbacks = Arc::downgrade(&self.callbacks);
+        let capabilities = self.capabilities.clone();
+
+        let query_state = {
+            let callbacks = callbacks.clone();
+            move || {
+                let protocol = protocol.clone();
+                let callbacks = callbacks.clone();
+                let capabilities = capabilities.clone();
+                async move {
+                    tokio::time::sleep(ONLINE_SETTLE_DELAY).await;
+                    let device = Self {
+                        protocol: protocol.upgrade()?,
+                        capabilities,
+                        callbacks: callbacks.upgrade()?,
+                    };
+                    let state = device
+                        .query_state()
+                        .await
+                        .inspect_err(|e| {
+                            tracing::warn!(error = %e, "Failed to query device after it came online");
+                        })
+                        .ok()?;
+                    (!device.protocol.is_disconnected()).then_some(state)
+                }
+            }
+        };
+        tokio::spawn(online_watcher::notify_when_online(
+            self.callbacks.watch_availability(),
+            callbacks,
+            query_state,
+        ));
+
         self.protocol.register_callbacks(&self.callbacks);
     }
 

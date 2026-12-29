@@ -231,19 +231,17 @@ fn dispatch_message(callbacks: &CallbackRegistry, parsed: &ParsedTopic<'_>, payl
         }
 
         // LWT (Last Will and Testament): tele/<topic>/LWT
-        ("tele", "LWT") => {
-            match payload {
-                "Online" => {
-                    tracing::debug!(device = %parsed.device_topic, "Device came online");
-                    // TODO: Dispatch connected event with initial state
-                }
-                "Offline" => {
-                    tracing::debug!(device = %parsed.device_topic, "Device went offline");
-                    callbacks.dispatch_disconnected();
-                }
-                _ => {}
+        ("tele", "LWT") => match payload {
+            "Online" => {
+                tracing::debug!(device = %parsed.device_topic, "Device came online");
+                callbacks.announce_online();
             }
-        }
+            "Offline" => {
+                tracing::debug!(device = %parsed.device_topic, "Device went offline");
+                callbacks.dispatch_disconnected();
+            }
+            _ => {}
+        },
 
         _ => {
             tracing::trace!(

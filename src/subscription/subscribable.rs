@@ -112,8 +112,17 @@ pub trait Subscribable {
 
     /// Subscribes to connection events.
     ///
-    /// The callback is called when the device becomes available.
-    /// It receives the initial device state.
+    /// The callback is called each time the device announces itself as online
+    /// (`tele/<topic>/LWT`), for example after a power cut, a restart or a Wi-Fi
+    /// loss. It receives the device state, queried after the announcement, so it
+    /// runs shortly after the device is back. Values the device did not report
+    /// in time are absent from that state.
+    ///
+    /// If the device goes offline before its state is known, only
+    /// [`on_disconnected`](Self::on_disconnected) callbacks are called.
+    ///
+    /// The device is not queried when no connection callback is registered. The
+    /// state at creation time is returned by the device builder.
     fn on_connected<F>(&self, callback: F) -> SubscriptionId
     where
         F: Fn(&DeviceState) + Send + Sync + 'static;

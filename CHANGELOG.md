@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `on_connected` callbacks are now called when a device announces itself as online. They
+  were previously accepted but never invoked. The device state is queried after the
+  announcement and passed to the callbacks; if the device goes offline in the meantime,
+  the connection is not reported.
 - Concurrent commands sent to the same MQTT device no longer receive each other's
   responses. Exchanges with a device are now serialized, so a command waits for the
   previous one to complete or time out.

@@ -6,34 +6,45 @@
 //! Integration tests for MQTT devices, run against an in-process fake broker.
 //!
 //! The fake broker speaks just enough MQTT 3.1.1 for one client, and plays the
-//! part of a single Tasmota light: it answers the commands it receives.
+//! part of a single Tasmota light: it answers the commands it receives and lets
+//! the test publish messages on the device's behalf.
 
 #![cfg(feature = "mqtt")]
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
+use tasmor_lib::subscription::Subscribable;
 use tasmor_lib::{CapabilitiesBuilder, Device, MqttBroker, PowerState};
 
 const TOPIC: &str = "fake_light";
+/// Long enough for a loaded CI machine; only reached when a test fails.
+const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct FakeBroker {
     port: u16,
+    stream: Arc<Mutex<Option<TcpStream>>>,
 }
 
 impl FakeBroker {
     fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let shared = Arc::new(Mutex::new(None));
+        let stream = Arc::new(Mutex::new(None));
+        let shared = Arc::clone(&stream);
         std::thread::spawn(move || {
             let (socket, _) = listener.accept().unwrap();
             *shared.lock().unwrap() = Some(socket.try_clone().unwrap());
             serve(socket, &shared);
         });
-        Self { port }
+        Self { port, stream }
+    }
+
+    /// Publishes a message to the client, as the device would.
+    fn publish(&self, topic: &str, payload: &str) {
+        publish(&self.stream, topic, payload);
     }
 }
 
@@ -136,6 +147,27 @@ async fn connect(
         .await
         .unwrap();
     (broker, device)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_connected_reports_fresh_state_when_device_returns() {
+    let fake = FakeBroker::start();
+    let (_broker, device) = connect(&fake).await;
+    let (tx, rx) = mpsc::channel();
+    let offline_tx = tx.clone();
+    device.on_disconnected(move || offline_tx.send(None).unwrap());
+    device.on_connected(move |state| tx.send(Some(state.clone())).unwrap());
+
+    fake.publish(&format!("tele/{TOPIC}/LWT"), "Offline");
+    assert!(rx.recv_timeout(EVENT_TIMEOUT).unwrap().is_none());
+
+    fake.publish(&format!("tele/{TOPIC}/LWT"), "Online");
+    let state = rx
+        .recv_timeout(EVENT_TIMEOUT)
+        .expect("on_connected should be called")
+        .expect("the event should be a connection");
+    assert_eq!(state.power(1), Some(PowerState::On));
+    assert_eq!(state.dimmer().map(|d| d.value()), Some(42));
 }
 
 #[tokio::test(flavor = "multi_thread")]
