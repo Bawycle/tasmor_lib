@@ -104,6 +104,7 @@ mod builder;
 mod config;
 mod connection;
 mod events;
+mod pending_connection;
 
 use std::time::Duration;
 

@@ -19,6 +19,7 @@ use super::broker::{MqttBroker, MqttBrokerInner};
 use super::config::{MqttBrokerConfig, TlsConfig};
 use super::connection::{ConnectionStatus, record_connected, record_disconnected};
 use super::events::{IncomingMessage, run_event_loop, try_forward};
+use super::pending_connection::PendingConnection;
 
 /// Builder for creating an MQTT broker connection.
 ///
@@ -281,7 +282,7 @@ impl MqttBrokerBuilder {
         let timeout = broker.inner.config.connection_timeout;
         let mut connection_rx = connection.subscribe();
         let connecting = async {
-            broker.inner.client.connect(conn_opts).await?;
+            PendingConnection::start(&broker.inner.client, conn_opts).await?;
             let _ = connection_rx.wait_for(|status| status.session() > 0).await;
             Ok::<_, paho_mqtt::Error>(())
         };
