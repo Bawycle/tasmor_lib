@@ -320,7 +320,10 @@ pub struct StatusResponse {
     #[serde(rename = "StatusSNS")]
     pub sensors: Option<serde_json::Value>,
 
-    /// Power thresholds (Status 9).
+    /// Power thresholds (Status 9), for devices that measure their energy.
+    ///
+    /// Always `None` in the response of [`Device::status`](crate::Device::status)
+    /// over MQTT.
     #[serde(rename = "StatusPTH")]
     pub power_thresholds: Option<serde_json::Value>,
 

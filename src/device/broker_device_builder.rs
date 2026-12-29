@@ -59,7 +59,7 @@ impl<'a> BrokerDeviceBuilder<'a> {
     /// Sets the device capabilities manually (skips auto-detection).
     ///
     /// Use this when you know the device capabilities and want to avoid
-    /// the initial status query.
+    /// the detection queries. The state of the device is still queried.
     #[must_use]
     pub fn with_capabilities(mut self, capabilities: Capabilities) -> Self {
         self.capabilities = Some(capabilities);
@@ -118,6 +118,8 @@ impl<'a> BrokerDeviceBuilder<'a> {
     ///
     /// Returns a tuple of `(Device, DeviceState)` where `DeviceState` contains
     /// the initial values for all supported capabilities.
+    ///
+    /// If capabilities were not set, defaults to [`Capabilities::default()`].
     ///
     /// # Errors
     ///

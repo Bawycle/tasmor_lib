@@ -67,12 +67,13 @@ impl HttpDeviceBuilder {
 
     /// Sets authentication credentials.
     ///
-    /// This creates a new `HttpConfig` with the credentials added.
+    /// They are sent as parameters of the URL of each request, as Tasmota
+    /// expects. Without HTTPS, anyone on the network can read them.
     ///
     /// # Arguments
     ///
-    /// * `username` - The username for HTTP basic authentication
-    /// * `password` - The password for HTTP basic authentication
+    /// * `username` - The username of the web interface (`admin` by default)
+    /// * `password` - The password of the web interface
     #[must_use]
     pub fn with_credentials(
         mut self,
@@ -102,7 +103,7 @@ impl HttpDeviceBuilder {
     /// Sets the device capabilities manually (skips auto-detection).
     ///
     /// Use this when you know the device capabilities and want to avoid
-    /// the initial status query.
+    /// the detection queries. The state of the device is still queried.
     #[must_use]
     pub fn with_capabilities(mut self, capabilities: Capabilities) -> Self {
         self.capabilities = Some(capabilities);

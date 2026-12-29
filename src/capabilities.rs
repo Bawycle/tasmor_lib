@@ -217,14 +217,20 @@ impl Capabilities {
     /// Attempts to detect capabilities from a status response.
     ///
     /// This method analyzes the status response to determine:
-    /// - Number of power channels from POWER fields
+    /// - Number of power channels from the number of `FriendlyName` entries in
+    ///   `Status`, up to 8
     /// - Dimmer support from Dimmer field in `StatusSTS`
     /// - Color support from `HSBColor`/CT fields in `StatusSTS`
-    /// - Energy support from ENERGY block in `StatusSNS` or `StatusSTS`
+    /// - Energy support from ENERGY block in `StatusSNS` or `StatusSTS`, or from
+    ///   the module (Neo Coolcam)
+    ///
+    /// A part missing from the response is not an error: the capabilities it
+    /// describes are reported as absent.
     ///
     /// # Arguments
     ///
-    /// * `status` - The full status response from Status 0
+    /// * `status` - The response to `Status 0`, or at least its `Status`,
+    ///   `StatusSNS` and `StatusSTS` parts
     #[must_use]
     pub fn from_status(status: &StatusResponse) -> Self {
         let mut caps = Self::default();

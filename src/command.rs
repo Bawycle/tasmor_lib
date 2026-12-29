@@ -21,7 +21,7 @@
 //! | [`FadeDurationCommand`] | Set fade transition duration (0.5-20s) | 2s, 10s |
 //! | [`FadeCommand`] | Enable/disable fade transitions | On, Off |
 //! | [`EnergyCommand`] | Query energy consumption | Get, Reset |
-//! | [`StatusCommand`] | Query device status | Status 0-10 |
+//! | [`StatusCommand`] | Query device status | Firmware, Network, Sensors |
 //!
 //! # Command Structure
 //!

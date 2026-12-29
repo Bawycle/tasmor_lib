@@ -87,6 +87,10 @@ impl ResponseSpec {
     /// - STATUS7 (time info)
     /// - STATUS10 (sensor info), sent even without any sensor
     /// - STATUS11 (state info with uptime)
+    ///
+    /// Some devices also send STATUS9 (power thresholds), STATUS12 (crash dump)
+    /// or STATUS13 (shutters). These are not collected: waiting for them would
+    /// delay the response of every other device until the timeout.
     #[must_use]
     pub fn status_all(timeout: Duration) -> Self {
         Self::Multiple {
@@ -99,7 +103,7 @@ impl ResponseSpec {
                 "STATUS5".to_string(),
                 "STATUS6".to_string(),
                 "STATUS7".to_string(),
-                // STATUS8 and STATUS9 are deprecated/unused
+                // STATUS8 has the same content as STATUS10
                 "STATUS10".to_string(),
                 "STATUS11".to_string(),
             ],

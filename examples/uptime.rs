@@ -154,7 +154,7 @@ async fn run_http_mode(args: &[String]) -> Result<(), Box<dyn std::error::Error>
 /// Requires an MQTT broker.
 ///
 /// The library automatically aggregates the multiple STATUS* messages that Tasmota
-/// sends in response to Status 0, providing the same complete information as HTTP.
+/// sends in response to Status 0, so the uptime is available as over HTTP.
 async fn run_mqtt_punctual_mode(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() < 4 {
         eprintln!("MQTT mode requires: <broker_host> <device_topic>");

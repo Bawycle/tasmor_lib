@@ -434,6 +434,7 @@ impl<P: Protocol> Device<P> {
     ///
     /// Over MQTT, the device sends it in several messages. If one is lost, its
     /// part is `None` in the response, and the others are still returned.
+    /// [`StatusResponse::power_thresholds`] is only filled over HTTP.
     ///
     /// # Errors
     ///

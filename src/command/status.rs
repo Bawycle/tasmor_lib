@@ -23,7 +23,8 @@ pub enum StatusType {
     /// Abbreviated status information (Module, `FriendlyName` of each relay).
     #[default]
     Abbreviated = 255,
-    /// All status information (combines 1-11).
+    /// All status information (combines the abbreviated status and the numbered
+    /// parts that the device supports).
     All = 0,
     /// Device parameters (restart reason, uptime). Does not contain the module
     /// nor the relays, which are in [`Abbreviated`](Self::Abbreviated).
@@ -42,9 +43,10 @@ pub enum StatusType {
     Time = 7,
     /// Power thresholds (energy monitoring).
     PowerThresholds = 9,
-    /// Connected sensors information.
+    /// Connected sensors information, including energy readings (ENERGY).
     Sensors = 10,
-    /// Runtime state (POWER, Dimmer, CT, `HSBColor`, ENERGY).
+    /// Runtime state (POWER, Dimmer, CT, `HSBColor`). Energy readings are in
+    /// [`Sensors`](Self::Sensors).
     State = 11,
     /// Shutter configuration.
     Shutter = 13,
@@ -164,13 +166,13 @@ impl StatusCommand {
         Self::new(StatusType::Time)
     }
 
-    /// Query sensor information.
+    /// Query sensor information, including energy readings (ENERGY).
     #[must_use]
     pub const fn sensors() -> Self {
         Self::new(StatusType::Sensors)
     }
 
-    /// Query runtime state (POWER, Dimmer, CT, `HSBColor`, ENERGY).
+    /// Query runtime state (POWER, Dimmer, CT, `HSBColor`).
     #[must_use]
     pub const fn state() -> Self {
         Self::new(StatusType::State)

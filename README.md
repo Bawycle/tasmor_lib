@@ -157,7 +157,7 @@ Both methods return `(Device, DeviceState)` - the device handle and its initial 
 
 | Method | When to use |
 |--------|-------------|
-| `build()` | Auto-detects device capabilities by querying device status. Use when you don't know the device type. |
+| `build()` | Auto-detects device capabilities by querying device status. Use when you don't know the device type. Over MQTT, it fails if a single answer is lost, rather than miss a capability. |
 | `build_without_probe()` | Uses capabilities you provide. Faster startup, recommended when you know the device type. |
 
 ```rust,no_run
@@ -493,7 +493,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### MQTT Device Discovery
 
-Automatically discover the Tasmota devices on an MQTT broker. Devices that are offline, or already followed on this broker, are left out:
+Automatically discover the Tasmota devices on an MQTT broker. Devices that are offline, that do not answer completely, or that are already followed on this broker, are left out:
 
 ```rust,no_run
 use tasmor_lib::MqttBroker;

@@ -334,7 +334,7 @@ impl MqttBroker {
 /// # Returns
 ///
 /// A tuple of `(MqttBroker, Vec<(Device, DeviceState)>)`. Devices that are offline
-/// or do not answer are left out.
+/// or do not answer every query needed to describe them are left out.
 ///
 /// # Errors
 ///
