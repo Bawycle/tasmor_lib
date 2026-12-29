@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-TasmoR Lib is a Rust library for controlling Tasmota devices via MQTT and HTTP protocols. It provides a type-safe async API built on Tokio. Current version: 0.11.0 (pre-1.0, API may change).
+TasmoR Lib is a Rust library for controlling Tasmota devices via MQTT and HTTP protocols. It provides a type-safe async API built on Tokio. Current version: 0.12.0 (pre-1.0, API may change).
 
 ## Common Commands
 
@@ -37,6 +37,7 @@ cargo doc --no-deps --open
 Two protocol backends behind a unified `Device` API:
 - **HTTP** (`http.rs`): Stateless request/response via reqwest. No event subscriptions.
 - **MQTT** (`mqtt_broker.rs`, `shared_mqtt_client.rs`, `topic_router.rs`, `response_collector.rs`): Persistent pub/sub via `paho-mqtt`, a wrapper around a C library: building needs `cmake`, a C compiler and the OpenSSL development files (`libssl-dev`). Supports real-time event subscriptions. Multiple devices share a single broker connection.
+  - Connection changes do not go through the bounded message channel, so they are never dropped (`mqtt_broker/connection.rs`).
   - One event loop serves every device on a broker, so it must never wait on a single device.
   - Tasmota responses do not identify the command they answer, so exchanges with a device are serialized.
 
@@ -48,7 +49,9 @@ Protocol choice is encoded in the type system — calling subscription methods o
 - `Device::http(addr)` → `HttpBuilder` → `Device<HttpClient>`
 - `broker.device(topic)` → `BrokerDeviceBuilder` → `Device<SharedMqttClient>`
 
-Both builders support `build()` (auto-detect capabilities by querying the device) or `build_without_probe()` (user provides capabilities). Both return `(Device, DeviceState)`.
+Both builders support `build()` (auto-detect capabilities by querying the device) or `build_without_probe()` (user provides capabilities). Both return `(Device, DeviceState)`, and fail if the device does not answer. For a device that may be unreachable: `build_without_query()` (HTTP), or `build_detached()` (MQTT), which returns a `DetachedDevice` that accepts callbacks before `attach()` subscribes.
+
+An MQTT topic belongs to one device at a time (`DeviceError::TopicInUse`). Dropping or disconnecting the device releases it at once; the MQTT unsubscription follows in the background.
 
 ### Command Layer (`src/command/`)
 
@@ -78,7 +81,7 @@ Describes what a device supports (power channels, dimmer, CCT, RGB, energy monit
 - **unsafe_code = "forbid"** at crate level.
 - **clippy::pedantic** is enabled as a warning in `Cargo.toml` lints section.
 - **Rust edition 2024**, MSRV 1.92.0 (pinned via `rust-toolchain.toml`).
-- Tests use `wiremock` for HTTP mocking and `approx` for float comparisons. `tests/mqtt_integration.rs` runs against an in-process fake broker. `tests/real_devices.rs` needs real hardware and is ignored by default.
+- Tests use `wiremock` for HTTP mocking and `approx` for float comparisons. `tests/mqtt_integration/` runs against an in-process fake broker. `tests/real_devices.rs` needs real hardware and is ignored by default.
 
 ## Code Quality Policy
 

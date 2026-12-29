@@ -7,6 +7,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `BrokerDeviceBuilder::build_detached()` returns a `DetachedDevice`: callbacks are
+  registered first, then `attach()` subscribes without sending any command or waiting for
+  the device. Callbacks receive the announcement retained by the broker, so a device that is
+  switched off is reported at once.
+- `HttpDeviceBuilder::build_without_query()` creates an HTTP device without contacting it.
+- `MqttBroker::discover_topics()` finds device topics, including those of offline devices,
+  without creating a device or sending a command.
+- `MqttBroker::watch_connection()` observes the connection to the broker, with or without
+  devices. `ConnectionStatus::session()` reveals a loss too short to be observed.
+- `LightMode`, `DeviceState::light_mode()`, `TelemetryState::light_mode()` and
+  `StateChange::LightMode` tell whether a light uses its color or its white LEDs.
+
+### Changed
+
+- **BREAKING**: a topic can be followed by only one device at a time on a broker. Creating a
+  second one returns `DeviceError::TopicInUse` instead of silently replacing the first.
+  To migrate, drop the first device or call `disconnect()` before creating it again. A device
+  whose own callbacks hold a clone of it is never dropped, so it must be disconnected.
+- **BREAKING**: `query_state()`, `build()` and `build_without_probe()` return an error when the
+  device answers nothing, instead of an empty state. To create a device that may be
+  unreachable, use `build_detached()` with MQTT or `build_without_query()` with HTTP.
+- **BREAKING**: `discover_devices()` leaves out the topics already followed on the broker and
+  the devices announced as offline. It no longer sends `Status 0` to the `tasmotas` group: a
+  device without a retained `LWT` message is only found if it publishes its state before the
+  timeout.
+- **BREAKING**: `StateChange` and `DeviceError` are now `#[non_exhaustive]`. Add a `_` arm to
+  the `match` expressions that list every variant.
+- **BREAKING**: requests that exceed the HTTP timeout return `ProtocolError::Timeout` instead
+  of `ProtocolError::Http`.
+- `query_state()` stops at the first timeout and returns the values obtained so far. A silent
+  device is reported after one timeout instead of up to eight.
+- MQTT messages still waiting when the connection to the broker is lost are discarded.
+- `dropped_event_count()` only counts messages: connection changes are never dropped.
+- MQTT devices are created about 100 ms faster: a fixed delay was removed.
+
+### Removed
+
+- **BREAKING**: `SharedMqttClient::register_callbacks()`. Callbacks are registered through
+  `Subscribable`.
+
+### Fixed
+
+- Dropping or disconnecting a device no longer removes the subscription of another device
+  created on the same topic. A device can be created again immediately after a drop.
+- `discover_devices()` no longer interrupts the devices already followed.
+- A reconnection to the broker can no longer be missed when the message channel is full,
+  which left every device unsubscribed.
+- The connection to the broker is closed once the `MqttBroker` and its devices are dropped.
+  It previously stayed open until the end of the program.
+- `query_state()` returns the state of every relay, not only the first one.
+- `on_connected` callbacks are no longer called with an empty state when the device does not
+  answer. The query is repeated until it answers or goes offline.
+- The `on_reconnected` example kept its device alive forever.
+
+### Security
+
+- Error messages of HTTP devices no longer contain the URL of the request, which includes the
+  password.
+
 ## [0.11.0] - 2026-12-29
 
 ### Added

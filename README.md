@@ -42,7 +42,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-tasmor_lib = "0.11"
+tasmor_lib = "0.12"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 ```
 
@@ -82,10 +82,10 @@ Both HTTP and MQTT protocols are enabled by default. To reduce compile time and 
 
 ```toml
 # HTTP only (no C dependencies, no OpenSSL requirement)
-tasmor_lib = { version = "0.11", default-features = false, features = ["http"] }
+tasmor_lib = { version = "0.12", default-features = false, features = ["http"] }
 
 # MQTT only (no HTTP dependencies)
-tasmor_lib = { version = "0.11", default-features = false, features = ["mqtt"] }
+tasmor_lib = { version = "0.12", default-features = false, features = ["mqtt"] }
 ```
 
 ## Quick Start
@@ -153,7 +153,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### `build()` vs `build_without_probe()`
 
-Both methods return `(Device, DeviceState)` - the device handle and its initial state.
+Both methods return `(Device, DeviceState)` - the device handle and its initial state. Both fail if the device does not answer; see [Devices That May Be Unreachable](#devices-that-may-be-unreachable).
 
 | Method | When to use |
 |--------|-------------|
@@ -180,6 +180,36 @@ async fn connect() -> tasmor_lib::Result<()> {
 ```
 
 Both methods query the device for its current state (power, dimmer, energy, etc.) and return it as `DeviceState`.
+
+### Devices That May Be Unreachable
+
+These methods create a device from its capabilities, without contacting it:
+
+| Protocol | Method | Result |
+|----------|--------|--------|
+| HTTP | `build_without_query()` | A `Device`. Call `query_state()` when you need its state. |
+| MQTT | `build_detached()` | A `DetachedDevice`. Register callbacks, then call `attach()`. |
+
+With MQTT, the broker keeps the last announcement of each device. Callbacks registered before `attach()` receive it, so a device that is switched off is reported at once:
+
+```rust,no_run
+use tasmor_lib::{Capabilities, MqttBroker, Subscribable};
+
+async fn follow(broker: &MqttBroker) -> tasmor_lib::Result<()> {
+    let detached = broker.device("tasmota_bulb")
+        .with_capabilities(Capabilities::rgbcct_light())
+        .build_detached();
+
+    detached.on_connected(|state| println!("Online, power: {:?}", state.power(1)));
+    detached.on_disconnected(|| println!("Offline"));
+
+    // Subscribes without waiting for the device
+    let device = detached.attach().await?;
+    Ok(())
+}
+```
+
+A topic belongs to one device at a time on a broker: creating a second one returns `DeviceError::TopicInUse`. Drop the first device, or call `disconnect()`, to follow the topic again.
 
 ### Predefined Capabilities
 
@@ -392,6 +422,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+`on_disconnected` is called when the device or the broker is lost. To tell them apart, or to follow the broker without any device, observe its connection:
+
+```rust,no_run
+use tasmor_lib::MqttBroker;
+
+async fn report_connection(broker: &MqttBroker) {
+    let mut connection = broker.watch_connection();
+    while connection.changed().await.is_ok() {
+        let status = *connection.borrow_and_update();
+        println!("Broker connected: {}", status.is_connected());
+    }
+}
+```
+
 ### Multi-Device Management
 
 Multiple devices can share a single broker connection for efficiency:
@@ -449,7 +493,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### MQTT Device Discovery
 
-Automatically discover all Tasmota devices on an MQTT broker:
+Automatically discover the Tasmota devices on an MQTT broker. Devices that are offline, or already followed on this broker, are left out:
 
 ```rust,no_run
 use tasmor_lib::MqttBroker;
@@ -479,6 +523,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     broker.disconnect().await?;
+    Ok(())
+}
+```
+
+To list every device, including those that are offline, without creating or contacting any:
+
+```rust,no_run
+use std::time::Duration;
+use tasmor_lib::MqttBroker;
+
+async fn list(broker: &MqttBroker) -> tasmor_lib::Result<()> {
+    for found in broker.discover_topics(Duration::from_secs(2)).await? {
+        println!("{} (online: {:?})", found.topic, found.online);
+    }
     Ok(())
 }
 ```
