@@ -105,7 +105,8 @@ fn a_connection_that_succeeds_after_the_timeout_does_not_block() {
 #[test]
 fn refused_connections_do_not_block() {
     const CLIENTS: usize = 8;
-    const REFUSALS: usize = 1_000;
+    /// Paho takes up to 100 ms to report each one.
+    const REFUSALS: usize = 100;
     let port = unused_port();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
