@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-29
+
 ### Added
 
 - `DeviceIdentity` struct (in `tasmor_lib::state`) exposing `firmware_version` and
@@ -27,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without limit. At typical load the channel utilization is negligible.
 - The primary repository moved from Codeberg to
   [CodeFloe](https://codefloe.com/Bawycle/tasmor_lib).
+- The published crate no longer includes the `.claude/` and `.github/` directories.
 
 ### Fixed
 
@@ -263,7 +266,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - README with usage examples
   - CONTRIBUTING.md with development guidelines
 
-[Unreleased]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.10.0...HEAD
+[Unreleased]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.11.0...HEAD
+[0.11.0]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.10.0...v0.11.0
 [0.10.0]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.9.0...v0.10.0
 [0.9.0]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.8.0...v0.9.0
 [0.8.0]: https://codefloe.com/Bawycle/tasmor_lib/compare/v0.7.0...v0.8.0

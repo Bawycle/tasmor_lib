@@ -1,6 +1,6 @@
 [package]
 name = "tasmor_lib"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 rust-version = "1.92.0"
 license = "MPL-2.0"
@@ -11,7 +11,7 @@ documentation = "https://docs.rs/tasmor_lib"
 readme = "README.md"
 keywords = ["tasmota", "mqtt", "home-automation", "iot", "smart-home"]
 categories = ["network-programming", "asynchronous"]
-exclude = ["CLAUDE.md", "GEMINI.md", "AGENTS.md", "TODO.md"]
+exclude = [".claude/", ".github/", "CLAUDE.md", "GEMINI.md", "AGENTS.md", "TODO.md"]
 
 [package.metadata.docs.rs]
 all-features = true
