@@ -326,3 +326,8 @@ pub use types::{
     ColorTemperature, DateTimeParseError, Dimmer, FadeDuration, HsbColor, PowerIndex, PowerState,
     RgbColor, Scheme, TasmotaDateTime, WakeupDuration,
 };
+
+/// Compiles the README examples as documentation tests.
+#[cfg(all(doctest, feature = "http", feature = "mqtt"))]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

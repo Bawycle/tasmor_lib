@@ -16,11 +16,11 @@ A modern, type-safe Rust library for controlling [Tasmota](https://tasmota.githu
 ## Features
 
 - **Type-safe API** - Compile-time guarantees for valid commands and values
-- **Dual protocol support** - Control devices via MQTT or HTTP with full feature parity
+- **Dual protocol support** - Control devices via MQTT or HTTP (real-time events require MQTT)
 - **Async/await** - Built on [Tokio](https://tokio.rs) for efficient async I/O
 - **Full device support** - Lights (RGB/CCT), switches, relays, energy monitors
 - **Event-driven architecture** - Subscribe to device state changes in real-time (MQTT)
-- **Well-tested** - Comprehensive unit and integration tests (630+ tests)
+- **Well-tested** - Comprehensive unit and integration tests (700+ tests)
 
 ### Supported Capabilities
 
@@ -43,7 +43,7 @@ Add to your `Cargo.toml`:
 ```toml
 [dependencies]
 tasmor_lib = "0.11"
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 ```
 
 ### System Requirements
@@ -55,7 +55,8 @@ The MQTT feature (enabled by default) links against the [Eclipse Paho MQTT C lib
 | Dependency | Purpose | Install |
 |---|---|---|
 | C compiler (`cc`) | Compile paho.mqtt.c | Usually pre-installed |
-| `cmake` ≥ 3.x | Build system for paho.mqtt.c | `apt install cmake` / `brew install cmake` / `pacman -S cmake` |
+| `cmake` ≥ 3.12 | Build system for paho.mqtt.c | `apt install cmake` / `brew install cmake` / `pacman -S cmake` |
+| OpenSSL development files | TLS support in paho.mqtt.c | `apt install libssl-dev` / `brew install openssl` / `pacman -S openssl` |
 
 **Runtime dependencies** (required in the final binary):
 
@@ -70,7 +71,7 @@ OpenSSL is present on most Linux/macOS systems. For **minimal Docker images** (e
 RUN apt-get install -y libssl3
 
 # Alpine
-RUN apk add --no-cache openssl-libs-static
+RUN apk add --no-cache libssl3 libcrypto3
 ```
 
 If you only use HTTP (`default-features = false, features = ["http"]`), none of these system dependencies apply.
@@ -93,7 +94,7 @@ tasmor_lib = { version = "0.11", default-features = false, features = ["mqtt"] }
 
 The simplest use case - controlling a smart switch or relay:
 
-```rust
+```rust,no_run
 use tasmor_lib::{Device, Capabilities};
 
 #[tokio::main]
@@ -119,7 +120,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 For persistent connections with real-time updates:
 
-```rust
+```rust,no_run
 use tasmor_lib::{MqttBroker, Capabilities};
 
 #[tokio::main]
@@ -159,40 +160,46 @@ Both methods return `(Device, DeviceState)` - the device handle and its initial 
 | `build()` | Auto-detects device capabilities by querying device status. Use when you don't know the device type. |
 | `build_without_probe()` | Uses capabilities you provide. Faster startup, recommended when you know the device type. |
 
-```rust
-// Auto-detection: queries the device to discover capabilities
-let (device, state) = Device::http("192.168.1.100")
-    .build()
-    .await?;
+```rust,no_run
+use tasmor_lib::{Capabilities, Device};
 
-// Manual: you specify the capabilities (no capability query)
-let (device, state) = Device::http("192.168.1.100")
-    .with_capabilities(Capabilities::rgbcct_light())
-    .build_without_probe()
-    .await?;
+async fn connect() -> tasmor_lib::Result<()> {
+    // Auto-detection: queries the device to discover capabilities
+    let (device, state) = Device::http("192.168.1.100")
+        .build()
+        .await?;
+
+    // Manual: you specify the capabilities (no capability query)
+    let (device, state) = Device::http("192.168.1.100")
+        .with_capabilities(Capabilities::rgbcct_light())
+        .build_without_probe()
+        .await?;
+
+    Ok(())
+}
 ```
 
 Both methods query the device for its current state (power, dimmer, energy, etc.) and return it as `DeviceState`.
 
 ### Predefined Capabilities
 
-```rust
+```rust,no_run
 use tasmor_lib::Capabilities;
 
-Capabilities::basic()           // Simple switch (1 relay)
-Capabilities::neo_coolcam()     // Smart plug with energy monitoring
-Capabilities::rgbcct_light()    // Full RGB + CCT light bulb
-Capabilities::rgb_light()       // RGB only light
-Capabilities::cct_light()       // Color temperature only light
+let switch = Capabilities::basic();             // Simple switch (1 relay)
+let plug = Capabilities::neo_coolcam();         // Smart plug with energy monitoring
+let rgbcct_bulb = Capabilities::rgbcct_light(); // Full RGB + CCT light bulb
+let rgb_bulb = Capabilities::rgb_light();       // RGB only light
+let cct_bulb = Capabilities::cct_light();       // Color temperature only light
 ```
 
 ### Custom Capabilities
 
-```rust
+```rust,no_run
 use tasmor_lib::CapabilitiesBuilder;
 
 let caps = CapabilitiesBuilder::new()
-    .with_power_channels(2)           // Dual relay
+    .power_channels(2)                // Dual relay
     .with_dimmer_control()
     .with_energy_monitoring()
     .build();
@@ -202,7 +209,7 @@ let caps = CapabilitiesBuilder::new()
 
 ### Light Control (RGB/CCT)
 
-```rust
+```rust,no_run
 use tasmor_lib::{Device, Capabilities, ColorTemperature, Dimmer, HsbColor};
 
 #[tokio::main]
@@ -233,13 +240,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 For devices with multiple relays (e.g., dual switch):
 
-```rust
+```rust,no_run
 use tasmor_lib::{Device, CapabilitiesBuilder, PowerIndex, PowerState};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let caps = CapabilitiesBuilder::new()
-        .with_power_channels(2)
+        .power_channels(2)
         .build();
 
     let (device, state) = Device::http("192.168.1.100")
@@ -256,7 +263,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     device.set_power(PowerIndex::new(2)?, PowerState::Off).await?;
 
     // Toggle a specific relay
-    device.toggle_power(PowerIndex::new(2)?).await?;
+    device.power_toggle_index(PowerIndex::new(2)?).await?;
 
     Ok(())
 }
@@ -264,7 +271,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Energy Monitoring
 
-```rust
+```rust,no_run
 use tasmor_lib::{Device, Capabilities};
 
 #[tokio::main]
@@ -296,7 +303,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 All commands return typed responses for reliable parsing:
 
-```rust
+```rust,no_run
 use tasmor_lib::{Device, Capabilities, Dimmer};
 
 #[tokio::main]
@@ -331,7 +338,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Subscribe to device state changes pushed via MQTT:
 
-```rust
+```rust,no_run
 use tasmor_lib::{MqttBroker, Capabilities};
 use tasmor_lib::subscription::Subscribable;
 
@@ -364,6 +371,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     // Handle connection events
+    device.on_connected(|state| {
+        println!("Device is online, power is {:?}", state.power(1));
+    });
+
     device.on_disconnected(|| {
         println!("Connection lost!");
     });
@@ -385,7 +396,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Multiple devices can share a single broker connection for efficiency:
 
-```rust
+```rust,no_run
 use tasmor_lib::{MqttBroker, Capabilities, Dimmer};
 use tasmor_lib::subscription::Subscribable;
 
@@ -440,7 +451,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Automatically discover all Tasmota devices on an MQTT broker:
 
-```rust
+```rust,no_run
 use tasmor_lib::MqttBroker;
 use std::time::Duration;
 
@@ -459,7 +470,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("Found {} devices:", devices.len());
     for (device, state) in &devices {
-        println!("  - Power: {:?}, Dimmer: {:?}", state.power(1), state.dimmer());
+        println!("  - {}: power {:?}, dimmer {:?}", device.topic(), state.power(1), state.dimmer());
     }
 
     // Use discovered devices...
@@ -476,9 +487,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Execute multiple commands atomically using the Routine builder:
 
-```rust
+```rust,no_run
 use std::time::Duration;
-use tasmor_lib::{Device, Capabilities, Routine, Dimmer, HsbColor};
+use tasmor_lib::{Device, Capabilities, Routine, Dimmer, HsbColor, PowerIndex};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -490,7 +501,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Build a routine with multiple commands
     let wakeup_routine = Routine::builder()
         .set_dimmer(Dimmer::new(10)?)
-        .power_on()
+        .power_on(PowerIndex::one())
         .delay(Duration::from_secs(5))
         .set_dimmer(Dimmer::new(50)?)
         .delay(Duration::from_secs(5))
@@ -519,7 +530,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 If you're using your own MQTT client and want to parse Tasmota messages:
 
-```rust
+```rust,no_run
 use tasmor_lib::telemetry::{parse_telemetry, TelemetryMessage};
 
 fn handle_mqtt_message(topic: &str, payload: &str) {
@@ -531,7 +542,7 @@ fn handle_mqtt_message(topic: &str, payload: &str) {
             }
             TelemetryMessage::Sensor { device_topic, data } => {
                 if let Some(energy) = data.energy() {
-                    println!("[{}] Power: {} W", device_topic, energy.power);
+                    println!("[{}] Power: {:?} W", device_topic, energy.power);
                 }
             }
             TelemetryMessage::LastWill { device_topic, online } => {
@@ -559,7 +570,7 @@ The `examples/` directory contains complete runnable examples:
 cargo run --example bulb_test -- 192.168.1.50 tasmota_topic user pass
 cargo run --example energy_test -- 192.168.1.50 tasmota_plug user pass
 cargo run --example routine_test -- 192.168.1.50 tasmota_bulb user pass
-cargo run --example discovery_test -- 192.168.1.50 user pass
+cargo run --example discovery_test -- 192.168.1.50 1883 user pass
 cargo run --example uptime -- http 192.168.1.100 admin password
 cargo run --example uptime -- mqtt 192.168.1.50 tasmota_device user pass
 ```
@@ -579,14 +590,15 @@ cargo run --example uptime -- mqtt 192.168.1.50 tasmota_device user pass
 # Run tests
 cargo test
 
-# Run tests with serde feature
-cargo test --features serde
+# Run tests with a single protocol
+cargo test --no-default-features --features http
+cargo test --no-default-features --features mqtt
 
 # Check code coverage
 cargo tarpaulin --out Stdout
 
 # Full verification pipeline
-cargo check && cargo build && cargo test && cargo fmt --check && cargo clippy -- -D warnings -W clippy::pedantic
+cargo check && cargo build && cargo test && cargo fmt --check && cargo clippy --all-targets -- -D warnings -W clippy::pedantic
 ```
 
 ## Contributing

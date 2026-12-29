@@ -149,7 +149,7 @@ use crate::types::{
 /// - The same device capabilities
 ///
 /// This follows the pattern used by other Rust networking libraries like
-/// `reqwest::Client` and `rumqttc::AsyncClient`.
+/// `reqwest::Client` and `paho_mqtt::AsyncClient`.
 ///
 /// # Creating a Device
 ///
@@ -175,7 +175,7 @@ use crate::types::{
 /// ```
 // Note: Clone and Debug are implemented manually below to avoid requiring
 // P: Clone and P: Debug bounds. Since all fields use Arc<P>, we only need
-// P: Protocol. This follows the pattern used by reqwest::Client, rumqttc::AsyncClient.
+// P: Protocol. This follows the pattern used by reqwest::Client, paho_mqtt::AsyncClient.
 pub struct Device<P: Protocol> {
     protocol: Arc<P>,
     capabilities: Capabilities,

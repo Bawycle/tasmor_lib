@@ -211,8 +211,8 @@ impl SystemInfo {
 ///
 /// Unlike [`SystemInfo`], these values are near-immutable: they only change
 /// when the device is reflashed (`firmware_version`) or reconfigured
-/// (`device_name`). They are populated once from the `Status 0` response during
-/// device construction and do **not** trigger callbacks.
+/// (`device_name`). They are read from the `Status 0` response each time the
+/// device state is queried and do **not** trigger callbacks.
 ///
 /// Both fields are plain `String`s rather than newtypes: a Tasmota firmware
 /// version (e.g. `"15.4.0(release-tasmota)"`) and a device name are opaque

@@ -24,6 +24,8 @@ Please be respectful and constructive in all interactions. We welcome contributo
 ### Prerequisites
 
 - Rust 1.92.0 or later (enforced by `rust-toolchain.toml`)
+- `cmake`, a C compiler and the OpenSSL development files (`libssl-dev` on Debian/Ubuntu), to
+  build the MQTT client
 - A Tasmota device for integration testing (optional but recommended)
 
 ### Setup
@@ -59,7 +61,7 @@ We follow Test-Driven Development (TDD):
 Always run the complete verification before submitting changes:
 
 ```bash
-cargo check && cargo build && cargo test && cargo fmt --check && cargo clippy -- -D warnings -W clippy::pedantic
+cargo check && cargo build && cargo test && cargo fmt --check && cargo clippy --all-targets -- -D warnings -W clippy::pedantic
 ```
 
 Or individually:
@@ -70,7 +72,7 @@ cargo build                                       # Compile
 cargo test                                        # Run all tests
 cargo test --doc                                  # Run documentation tests
 cargo fmt --check                                 # Check formatting
-cargo clippy -- -D warnings -W clippy::pedantic  # Lint with pedantic warnings
+cargo clippy --all-targets -- -D warnings -W clippy::pedantic  # Lint with pedantic warnings
 ```
 
 ## Design Principles
@@ -190,7 +192,7 @@ impl DeviceState {
 We use Clippy with pedantic warnings as errors:
 
 ```bash
-cargo clippy -- -D warnings -W clippy::pedantic
+cargo clippy --all-targets -- -D warnings -W clippy::pedantic
 ```
 
 If you need to suppress a warning, use an `#[allow(...)]` attribute with a comment explaining why:
@@ -289,7 +291,7 @@ All public items must have documentation:
 ///
 /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 /// let (device, state) = Device::http("192.168.1.100")
-///     .build_with_probe()
+///     .build()
 ///     .await?;
 /// # Ok(())
 /// # }
@@ -297,8 +299,8 @@ All public items must have documentation:
 ///
 /// # Errors
 ///
-/// Returns `DeviceError::Connection` if the device is unreachable.
-pub async fn build_with_probe(self) -> Result<(Device, DeviceState), DeviceError> {
+/// Returns an error if the device is unreachable.
+pub async fn build(self) -> Result<(Device<HttpClient>, DeviceState), Error> {
     // ...
 }
 ```
@@ -348,7 +350,7 @@ refactor(types): extract color validation to separate module
 ### Before Submitting
 
 1. Ensure all tests pass: `cargo test`
-2. Ensure no linting errors: `cargo clippy -- -D warnings -W clippy::pedantic`
+2. Ensure no linting errors: `cargo clippy --all-targets -- -D warnings -W clippy::pedantic`
 3. Ensure code is formatted: `cargo fmt --check`
 4. Update documentation if needed
 5. Add tests for new functionality

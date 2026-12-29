@@ -87,6 +87,10 @@ impl MqttBrokerBuilder {
     /// This timeout applies to all commands sent via devices created from this broker.
     /// Increase this value if you have slow-responding devices or routines with delays.
     ///
+    /// Commands sent concurrently to the same device run one after another. The timeout
+    /// starts when a command is sent, so it does not include the time spent waiting for
+    /// the previous ones.
+    ///
     /// # Examples
     ///
     /// ```no_run
