@@ -247,7 +247,17 @@ impl MqttBroker {
                     "Routing response to device"
                 );
                 let msg = MqttMessage::new(suffix.to_string(), payload);
-                let _ = sub.response_tx.send(msg).await;
+                // Never wait here: this is the event loop of every device. The
+                // channel only fills up when nobody is reading it, that is, with
+                // results no command is waiting for. The next command discards
+                // them before it is sent, so dropping one loses nothing.
+                if let Err(mpsc::error::TrySendError::Full(msg)) = sub.response_tx.try_send(msg) {
+                    tracing::debug!(
+                        device = %device_topic,
+                        suffix = %msg.topic_suffix,
+                        "Response channel full, unread response dropped"
+                    );
+                }
             }
         }
     }

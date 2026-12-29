@@ -183,3 +183,24 @@ async fn concurrent_commands_receive_their_own_responses() {
         PowerState::On
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unread_results_do_not_block_the_event_loop() {
+    let fake = FakeBroker::start();
+    let (_broker, device) = connect(&fake).await;
+    let (tx, rx) = mpsc::channel();
+    device.on_disconnected(move || tx.send(()).unwrap());
+
+    // Results of actions the application did not request, such as button
+    // presses. Well above the capacity of the response channel.
+    for _ in 0..50 {
+        fake.publish(&format!("stat/{TOPIC}/RESULT"), r#"{"POWER":"OFF"}"#);
+    }
+    fake.publish(&format!("tele/{TOPIC}/LWT"), "Offline");
+
+    rx.recv_timeout(EVENT_TIMEOUT)
+        .expect("later events should still be delivered");
+    // The unread results must not be mistaken for the answer to a new command.
+    let power = device.get_power().await.expect("power response");
+    assert_eq!(power.first_power_state().unwrap(), PowerState::On);
+}
