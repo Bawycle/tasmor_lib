@@ -76,7 +76,10 @@ pub(crate) use broker_device_builder::BrokerDeviceBuilder;
 #[cfg(feature = "http")]
 pub(crate) use http_builder::HttpDeviceBuilder;
 
+use std::ops::ControlFlow;
 use std::sync::Arc;
+
+use serde::Deserialize;
 
 use crate::capabilities::Capabilities;
 use crate::command::{
@@ -84,17 +87,18 @@ use crate::command::{
     FadeDurationCommand, HsbColorCommand, PowerCommand, SchemeCommand, StartupFadeCommand,
     StatusCommand, WakeupDurationCommand,
 };
-use crate::error::{DeviceError, Error};
+use crate::error::{DeviceError, Error, ProtocolError};
 #[cfg(feature = "http")]
 use crate::protocol::HttpClient;
 use crate::protocol::{CommandResponse, Protocol};
 use crate::response::{
     ColorTemperatureResponse, DimmerResponse, EnergyResponse, FadeDurationResponse, FadeResponse,
     HsbColorResponse, PowerResponse, RgbColorResponse, SchemeResponse, StartupFadeResponse,
-    StatusResponse, WakeupDurationResponse,
+    StatusParameters, StatusResponse, WakeupDurationResponse,
 };
-use crate::state::DeviceState;
+use crate::state::{DeviceIdentity, DeviceState, SystemInfo};
 use crate::subscription::CallbackRegistry;
+use crate::telemetry::TelemetryState;
 use crate::types::{
     ColorTemperature, Dimmer, FadeDuration, HsbColor, PowerIndex, PowerState, RgbColor, Scheme,
     WakeupDuration,
@@ -1174,10 +1178,15 @@ impl<P: Protocol> Device<P> {
     /// from telemetry messages. Use [`crate::state::SystemInfo::uptime()`] to get the
     /// uptime as a [`std::time::Duration`].
     ///
+    /// # Partial State
+    ///
+    /// A value the device refuses to give is absent from the returned state. The
+    /// query stops at the first timeout, and returns the values obtained so far:
+    /// a device that stops answering is not waited for again and again.
+    ///
     /// # Errors
     ///
-    /// Returns error if any of the queries fail.
-    #[allow(clippy::too_many_lines)]
+    /// Returns the first error if the device answered nothing.
     pub async fn query_state(&self) -> Result<DeviceState, Error> {
         tracing::debug!(
             energy_monitoring = self.capabilities.supports_energy_monitoring(),
@@ -1188,160 +1197,71 @@ impl<P: Protocol> Device<P> {
         );
 
         let mut state = DeviceState::new();
-
-        // Query power state
-        match self.get_power().await {
-            Ok(power_response) => {
-                if let Ok(power_state) = power_response.first_power_state() {
-                    tracing::debug!(?power_state, "Got power state");
-                    state.set_power(1, power_state);
-                }
-            }
-            Err(e) => tracing::debug!(error = %e, "Failed to get power state"),
-        }
-
-        // Query dimmer if supported
-        if self.capabilities.supports_dimmer_control() {
-            match self.get_dimmer().await {
-                Ok(dimmer_response) => {
-                    if let Ok(dimmer) = Dimmer::new(dimmer_response.dimmer()) {
-                        tracing::debug!(dimmer = dimmer.value(), "Got dimmer");
-                        state.set_dimmer(dimmer);
-                    }
-                }
-                Err(e) => tracing::debug!(error = %e, "Failed to get dimmer"),
-            }
-        }
-
-        // Query color temperature if supported
-        if self.capabilities.supports_color_temperature_control() {
-            match self.get_color_temperature().await {
-                Ok(ct_response) => {
-                    if let Ok(ct) = ColorTemperature::new(ct_response.color_temperature()) {
-                        tracing::debug!(ct = ct.value(), "Got color temperature");
-                        state.set_color_temperature(ct);
-                    }
-                }
-                Err(e) => tracing::debug!(error = %e, "Failed to get color temperature"),
-            }
-        }
-
-        // Query HSB color if supported
-        if self.capabilities.supports_rgb_control() {
-            match self.get_hsb_color().await {
-                Ok(hsb_response) => {
-                    if let Ok(hsb) = hsb_response.hsb_color() {
-                        tracing::debug!(hue = hsb.hue(), sat = hsb.saturation(), "Got HSB color");
-                        state.set_hsb_color(hsb);
-                    }
-                }
-                Err(e) => tracing::debug!(error = %e, "Failed to get HSB color"),
-            }
-        }
-
-        // Query energy data if supported
-        if self.capabilities.supports_energy_monitoring() {
-            tracing::debug!("Querying energy data");
-            match self.energy().await {
-                Ok(energy_response) => {
-                    tracing::debug!(?energy_response, "Got energy response");
-                    if let Some(energy) = energy_response.energy() {
-                        tracing::debug!(
-                            power = energy.power,
-                            voltage = energy.voltage,
-                            current = energy.current,
-                            "Setting energy data"
-                        );
-                        state.set_power_consumption(energy.power);
-                        state.set_voltage(energy.voltage);
-                        state.set_current(energy.current);
-                        state.set_energy_today(energy.today);
-                        state.set_energy_yesterday(energy.yesterday);
-                        state.set_energy_total(energy.total);
-                        state.set_apparent_power(energy.apparent_power);
-                        state.set_reactive_power(energy.reactive_power);
-                        state.set_power_factor(energy.factor);
-                        if let Some(start_time) = &energy.total_start_time {
-                            state.set_total_start_time(start_time.clone());
-                        }
-                    } else {
-                        tracing::debug!("Energy response has no energy data");
-                    }
-                }
-                Err(e) => tracing::debug!(error = %e, "Failed to get energy data"),
-            }
-        }
-
-        // Query fade state if dimmer is supported (fade is a light feature)
-        if self.capabilities.supports_dimmer_control() {
-            match self.get_fade().await {
-                Ok(fade_response) => {
-                    if let Ok(enabled) = fade_response.is_enabled() {
-                        tracing::debug!(fade_enabled = enabled, "Got fade state");
-                        state.set_fade_enabled(enabled);
-                    }
-                }
-                Err(e) => tracing::debug!(error = %e, "Failed to get fade state"),
-            }
-
-            match self.get_fade_duration().await {
-                Ok(duration_response) => {
-                    if let Ok(duration) = duration_response.duration() {
-                        tracing::debug!(fade_duration = ?duration.as_duration(), "Got fade duration");
-                        state.set_fade_duration(duration);
-                    }
-                }
-                Err(e) => tracing::debug!(error = %e, "Failed to get fade duration"),
-            }
-        }
-
-        // Query system information via Status 0
-        match self.status().await {
-            Ok(status_response) => {
-                let mut sys_info = crate::state::SystemInfo::new();
-
-                // Get uptime from StatusPRM
-                if let Some(prm) = &status_response.status_prm
-                    && let Some(uptime) = prm.uptime()
-                {
-                    sys_info = sys_info.with_uptime(uptime);
-                    tracing::debug!(uptime_secs = uptime.as_secs(), "Got uptime");
-                }
-
-                // Get heap from StatusMEM
-                if let Some(mem) = &status_response.memory {
-                    sys_info = sys_info.with_heap(mem.heap);
-                    tracing::debug!(heap = mem.heap, "Got heap memory");
-                }
-
-                // Get WiFi RSSI from StatusNET
-                if let Some(net) = &status_response.network {
-                    sys_info = sys_info.with_wifi_rssi(net.rssi);
-                    tracing::debug!(rssi = net.rssi, "Got WiFi RSSI");
-                }
-
-                if !sys_info.is_empty() {
-                    state.set_system_info(sys_info);
-                }
-
-                // Get stable identity metadata (firmware version, device name).
-                // Empty strings are normalized to absent fields.
-                let mut identity = crate::state::DeviceIdentity::new();
-                if let Some(version) = status_response.firmware_version().filter(|s| !s.is_empty())
-                {
-                    identity = identity.with_firmware_version(version);
-                }
-                if let Some(name) = status_response.device_name().filter(|s| !s.is_empty()) {
-                    identity = identity.with_device_name(name);
-                }
-                if !identity.is_empty() {
-                    state.set_identity(identity);
-                }
-            }
-            Err(e) => tracing::debug!(error = %e, "Failed to get status for system info"),
-        }
-
+        let mut query = StateQuery::default();
+        // Breaks at the first timeout. The values obtained until then are kept.
+        let _ = self.query_values(&mut state, &mut query).await;
+        query.finish()?;
         Ok(state)
+    }
+
+    async fn query_values(
+        &self,
+        state: &mut DeviceState,
+        query: &mut StateQuery,
+    ) -> ControlFlow<()> {
+        if let Some(response) = query.record("power", self.get_power().await)?
+            && let Ok(power) = response.first_power_state()
+        {
+            state.set_power(1, power);
+        }
+
+        if self.capabilities.supports_dimmer_control()
+            && let Some(response) = query.record("dimmer", self.get_dimmer().await)?
+            && let Ok(dimmer) = Dimmer::new(response.dimmer())
+        {
+            state.set_dimmer(dimmer);
+        }
+
+        if self.capabilities.supports_color_temperature_control()
+            && let Some(response) =
+                query.record("color temperature", self.get_color_temperature().await)?
+            && let Ok(ct) = ColorTemperature::new(response.color_temperature())
+        {
+            state.set_color_temperature(ct);
+        }
+
+        if self.capabilities.supports_rgb_control()
+            && let Some(response) = query.record("HSB color", self.get_hsb_color().await)?
+            && let Ok(hsb) = response.hsb_color()
+        {
+            state.set_hsb_color(hsb);
+        }
+
+        if self.capabilities.supports_energy_monitoring()
+            && let Some(response) = query.record("energy", self.energy().await)?
+        {
+            apply_energy(state, &response);
+        }
+
+        // Fade is a light feature, available with the dimmer
+        if self.capabilities.supports_dimmer_control() {
+            if let Some(response) = query.record("fade", self.get_fade().await)?
+                && let Ok(enabled) = response.is_enabled()
+            {
+                state.set_fade_enabled(enabled);
+            }
+            if let Some(response) = query.record("fade duration", self.get_fade_duration().await)?
+                && let Ok(duration) = response.duration()
+            {
+                state.set_fade_duration(duration);
+            }
+        }
+
+        if let Some(response) = query.record("status", self.status().await)? {
+            apply_status(state, &response);
+        }
+
+        ControlFlow::Continue(())
     }
 
     // ========== Helpers ==========
@@ -1357,6 +1277,115 @@ impl<P: Protocol> Device<P> {
                 capability: name.to_string(),
             }))
         }
+    }
+}
+
+// ========== State Query ==========
+
+/// Outcome of the commands sent to query the state of a device.
+#[derive(Default)]
+struct StateQuery {
+    /// Whether the device answered at least one command.
+    answered: bool,
+    first_error: Option<Error>,
+}
+
+impl StateQuery {
+    /// Records the result of a command and returns its response, if usable.
+    ///
+    /// Breaks on a timeout: the next commands would most likely time out too.
+    fn record<T>(
+        &mut self,
+        value: &'static str,
+        result: Result<T, Error>,
+    ) -> ControlFlow<(), Option<T>> {
+        let error = match result {
+            Ok(response) => {
+                self.answered = true;
+                return ControlFlow::Continue(Some(response));
+            }
+            Err(error) => error,
+        };
+        tracing::debug!(value, error = %error, "Failed to query a value");
+
+        // An answer that cannot be parsed is still an answer.
+        self.answered |= matches!(error, Error::Parse(_));
+        let is_timeout = matches!(error, Error::Protocol(ProtocolError::Timeout(_)));
+        self.first_error.get_or_insert(error);
+        if is_timeout {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(None)
+        }
+    }
+
+    /// Returns the first error if the device answered nothing.
+    fn finish(self) -> Result<(), Error> {
+        match self.first_error {
+            Some(error) if !self.answered => Err(error),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Copies energy readings to the device state.
+fn apply_energy(state: &mut DeviceState, response: &EnergyResponse) {
+    let Some(energy) = response.energy() else {
+        return;
+    };
+    state.set_power_consumption(energy.power);
+    state.set_voltage(energy.voltage);
+    state.set_current(energy.current);
+    state.set_energy_today(energy.today);
+    state.set_energy_yesterday(energy.yesterday);
+    state.set_energy_total(energy.total);
+    state.set_apparent_power(energy.apparent_power);
+    state.set_reactive_power(energy.reactive_power);
+    state.set_power_factor(energy.factor);
+    if let Some(start_time) = &energy.total_start_time {
+        state.set_total_start_time(start_time.clone());
+    }
+}
+
+/// Copies the runtime state, system information and identity to the device state.
+fn apply_status(state: &mut DeviceState, status: &StatusResponse) {
+    // Same content as periodic telemetry, with every relay
+    if let Some(runtime) = &status.sensor_status
+        && let Ok(runtime) = TelemetryState::deserialize(runtime)
+    {
+        for (index, power) in runtime.all_power_states() {
+            state.set_power(index, power);
+        }
+    }
+
+    let mut system_info = SystemInfo::new();
+    if let Some(uptime) = status
+        .status_prm
+        .as_ref()
+        .and_then(StatusParameters::uptime)
+    {
+        system_info = system_info.with_uptime(uptime);
+    }
+    if let Some(memory) = &status.memory {
+        system_info = system_info.with_heap(memory.heap);
+    }
+    if let Some(network) = &status.network {
+        system_info = system_info.with_wifi_rssi(network.rssi);
+    }
+    if !system_info.is_empty() {
+        state.set_system_info(system_info);
+    }
+
+    // Empty strings are normalized to absent fields
+    let mut identity = DeviceIdentity::new();
+    if let Some(version) = status.firmware_version().filter(|s| !s.is_empty()) {
+        identity = identity.with_firmware_version(version);
+    }
+    if let Some(name) = status.device_name().filter(|s| !s.is_empty()) {
+        identity = identity.with_device_name(name);
+    }
+    if !identity.is_empty() {
+        state.set_identity(identity);
     }
 }
 
@@ -1466,14 +1495,8 @@ impl Device<SharedMqttClient> {
                         capabilities,
                         callbacks.upgrade()?,
                     );
-                    let state = device
-                        .query_state()
-                        .await
-                        .inspect_err(|e| {
-                            tracing::warn!(error = %e, "Failed to query device after it came online");
-                        })
-                        .ok()?;
-                    (!device.protocol.is_disconnected()).then_some(state)
+                    let result = device.query_state().await;
+                    (!device.protocol.is_disconnected()).then_some(result)
                 }
             }
         };

@@ -5,7 +5,8 @@
 
 //! Queries of the complete device state.
 
-use tasmor_lib::PowerState;
+use tasmor_lib::error::ProtocolError;
+use tasmor_lib::{Error, PowerState};
 
 use crate::fake_broker::{FakeBroker, Light};
 use crate::{TOPIC, connect, follow};
@@ -20,4 +21,37 @@ async fn one_refused_command_keeps_the_other_values() {
     assert_eq!(state.power(1), Some(PowerState::On));
     assert_eq!(state.dimmer(), None);
     assert_eq!(state.fade_enabled(), Some(false));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn silent_device_is_an_error_after_one_timeout() {
+    let fake = FakeBroker::start();
+    fake.add_light(TOPIC, Light::new());
+    let (device, _) = follow(&connect(&fake).await).await.unwrap();
+
+    fake.silence(TOPIC);
+    let sent = fake.commands().len();
+    let error = device.query_state().await.unwrap_err();
+
+    assert!(
+        matches!(error, Error::Protocol(ProtocolError::Timeout(_))),
+        "unexpected error: {error:?}"
+    );
+    assert_eq!(fake.commands().len() - sent, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_relay_is_part_of_the_state() {
+    let fake = FakeBroker::start();
+    let runtime_state = r#"{"POWER1":"ON","POWER2":"OFF","POWER3":"ON"}"#;
+    fake.add_light(TOPIC, Light::new().with_runtime_state(runtime_state));
+
+    let (_device, state) = follow(&connect(&fake).await).await.unwrap();
+
+    let relays = [
+        (1, PowerState::On),
+        (2, PowerState::Off),
+        (3, PowerState::On),
+    ];
+    assert_eq!(state.all_power_states(), relays);
 }

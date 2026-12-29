@@ -161,20 +161,7 @@ impl HttpConfig {
     ///
     /// Returns error if the HTTP client cannot be created.
     pub fn into_client(self) -> Result<HttpClient, ProtocolError> {
-        let base_url = self.base_url();
-
-        let client = Client::builder()
-            .timeout(self.timeout)
-            .build()
-            .map_err(ProtocolError::from)?;
-
-        let credentials = self.credentials;
-
-        Ok(HttpClient {
-            base_url,
-            client,
-            credentials,
-        })
+        HttpClient::with_options(self.base_url(), self.timeout, self.credentials)
     }
 }
 
@@ -204,9 +191,35 @@ pub struct HttpClient {
     base_url: String,
     client: Client,
     credentials: Option<Credentials>,
+    /// Timeout of `client`, reported when a request exceeds it.
+    timeout: Duration,
 }
 
 impl HttpClient {
+    fn with_options(
+        base_url: String,
+        timeout: Duration,
+        credentials: Option<Credentials>,
+    ) -> Result<Self, ProtocolError> {
+        let client = Client::builder().timeout(timeout).build()?;
+        Ok(Self {
+            base_url,
+            client,
+            credentials,
+            timeout,
+        })
+    }
+
+    /// Converts a request error, telling timeouts from other failures.
+    fn request_error(&self, error: reqwest::Error) -> ProtocolError {
+        if error.is_timeout() {
+            let millis = u64::try_from(self.timeout.as_millis()).unwrap_or(u64::MAX);
+            ProtocolError::Timeout(millis)
+        } else {
+            error.into()
+        }
+    }
+
     /// Creates a new HTTP client for the specified host.
     ///
     /// # Arguments
@@ -224,16 +237,7 @@ impl HttpClient {
             format!("http://{host}")
         };
 
-        let client = Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .map_err(ProtocolError::from)?;
-
-        Ok(Self {
-            base_url,
-            client,
-            credentials: None,
-        })
+        Self::with_options(base_url, HttpConfig::DEFAULT_TIMEOUT, None)
     }
 
     /// Sets authentication credentials.
@@ -292,7 +296,7 @@ impl Protocol for HttpClient {
             .get(&url)
             .send()
             .await
-            .map_err(ProtocolError::from)?;
+            .map_err(|e| self.request_error(e))?;
 
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err(ProtocolError::AuthenticationFailed);
@@ -306,7 +310,7 @@ impl Protocol for HttpClient {
             )));
         }
 
-        let body = response.text().await.map_err(ProtocolError::from)?;
+        let body = response.text().await.map_err(|e| self.request_error(e))?;
 
         tracing::debug!(body = %body, "Received HTTP response");
 
@@ -366,16 +370,8 @@ impl HttpClientBuilder {
             format!("http://{host}")
         };
 
-        let client = Client::builder()
-            .timeout(self.timeout.unwrap_or(Duration::from_secs(10)))
-            .build()
-            .map_err(ProtocolError::from)?;
-
-        Ok(HttpClient {
-            base_url,
-            client,
-            credentials: self.credentials,
-        })
+        let timeout = self.timeout.unwrap_or(HttpConfig::DEFAULT_TIMEOUT);
+        HttpClient::with_options(base_url, timeout, self.credentials)
     }
 }
 

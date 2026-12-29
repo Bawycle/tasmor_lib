@@ -6,11 +6,16 @@
 //! Turns a device's "Online" announcements into `on_connected` callbacks.
 
 use std::sync::Weak;
+use std::time::Duration;
 
 use tokio::sync::watch;
 
+use crate::error::Error;
 use crate::state::DeviceState;
 use crate::subscription::{Availability, CallbackRegistry};
+
+/// Time between two attempts to query a device that came online.
+const RETRY_DELAY: Duration = Duration::from_secs(10);
 
 /// Notifies `on_connected` callbacks each time the device announces itself.
 ///
@@ -22,6 +27,9 @@ use crate::subscription::{Availability, CallbackRegistry};
 /// being queried, the query is abandoned. A connection is therefore never
 /// reported after a more recent disconnection.
 ///
+/// If the query fails while the device is still announced as online, it is tried
+/// again after [`RETRY_DELAY`]: a single lost answer must not hide the event.
+///
 /// `query` returns `None` when the device can no longer be queried. The task
 /// ends when the callback registry is dropped.
 pub(super) async fn notify_when_online<Q, Fut>(
@@ -30,7 +38,7 @@ pub(super) async fn notify_when_online<Q, Fut>(
     query: Q,
 ) where
     Q: Fn() -> Fut,
-    Fut: Future<Output = Option<DeviceState>>,
+    Fut: Future<Output = Option<Result<DeviceState, Error>>>,
 {
     while availability.changed().await.is_ok() {
         while *availability.borrow_and_update() == Availability::Online {
@@ -41,14 +49,28 @@ pub(super) async fn notify_when_online<Q, Fut>(
                 break;
             }
 
-            let state = tokio::select! {
+            let result = tokio::select! {
                 biased;
                 // Outdated: go back and look at the new availability.
                 changed = availability.changed() => match changed {
                     Ok(()) => continue,
                     Err(_) => return,
                 },
-                state = query() => state,
+                result = query() => result,
+            };
+            let state = match result {
+                Some(Ok(state)) => state,
+                Some(Err(e)) => {
+                    tracing::warn!(error = %e, "Failed to query device after it came online");
+                    tokio::select! {
+                        changed = availability.changed() => match changed {
+                            Ok(()) => continue,
+                            Err(_) => return,
+                        },
+                        () = tokio::time::sleep(RETRY_DELAY) => continue,
+                    }
+                }
+                None => return,
             };
 
             // Holding this borrow blocks availability updates, so a disconnection
@@ -57,7 +79,7 @@ pub(super) async fn notify_when_online<Q, Fut>(
             if current.has_changed() {
                 continue;
             }
-            if let (Some(state), Some(registry)) = (state, callbacks.upgrade()) {
+            if let Some(registry) = callbacks.upgrade() {
                 registry.dispatch_connected(&state);
             }
             break;
@@ -71,7 +93,6 @@ mod tests {
     use crate::types::PowerState;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
-    use std::time::Duration;
     use tokio::sync::mpsc;
     use tokio::task::JoinHandle;
     use tokio::time::{sleep, timeout};
@@ -92,16 +113,24 @@ mod tests {
     }
 
     fn start() -> Fixture {
+        start_with_failures(0)
+    }
+
+    /// Starts the task with a device whose first queries fail.
+    fn start_with_failures(failures: u32) -> Fixture {
         let registry = Arc::new(CallbackRegistry::new());
         let queries = Arc::new(AtomicU32::new(0));
         let counter = Arc::clone(&queries);
         let query = move || {
-            counter.fetch_add(1, Ordering::SeqCst);
-            async {
+            let attempt = counter.fetch_add(1, Ordering::SeqCst);
+            async move {
                 sleep(QUERY_TIME).await;
+                if attempt < failures {
+                    return Some(Err(Error::NotConnected));
+                }
                 let mut state = DeviceState::new();
                 state.set_power(1, PowerState::On);
-                Some(state)
+                Some(Ok(state))
             }
         };
         let task = tokio::spawn(notify_when_online(
@@ -186,6 +215,32 @@ mod tests {
         sleep(QUERY_TIME * 2).await;
 
         assert_eq!(drain(&mut events).len(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn tries_again_until_the_device_answers() {
+        let fixture = start_with_failures(2);
+        let mut events = record_events(&fixture.registry);
+
+        fixture.registry.announce_online(false);
+        sleep((QUERY_TIME + RETRY_DELAY) * 4).await;
+
+        assert_eq!(fixture.queries.load(Ordering::SeqCst), 3);
+        assert_eq!(drain(&mut events), [Event::Connected(Some(PowerState::On))]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stops_trying_when_the_device_goes_offline() {
+        let fixture = start_with_failures(u32::MAX);
+        let mut events = record_events(&fixture.registry);
+
+        fixture.registry.announce_online(false);
+        sleep(QUERY_TIME * 2).await;
+        fixture.registry.announce_offline(false);
+        sleep(RETRY_DELAY * 4).await;
+
+        assert_eq!(fixture.queries.load(Ordering::SeqCst), 1);
+        assert_eq!(drain(&mut events), [Event::Disconnected]);
     }
 
     #[tokio::test(start_paused = true)]

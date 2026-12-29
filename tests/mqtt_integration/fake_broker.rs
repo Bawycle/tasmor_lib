@@ -53,6 +53,12 @@ impl Light {
         self
     }
 
+    /// Sets the runtime state sent in the answer to `Status`.
+    pub fn with_runtime_state(mut self, json: &str) -> Self {
+        self.runtime_state = json.to_string();
+        self
+    }
+
     /// Makes the light answer a command after 100 ms.
     pub fn slow(mut self, command: &'static str) -> Self {
         self.slow.insert(command);
@@ -124,6 +130,11 @@ impl FakeBroker {
     pub fn add_light(&self, topic: &str, light: Light) {
         self.lock().lights.insert(topic.to_string(), light);
         self.retain(&format!("tele/{topic}/LWT"), "Online");
+    }
+
+    /// Makes a light silent, as when it is switched off at the wall.
+    pub fn silence(&self, topic: &str) {
+        self.lock().lights.remove(topic);
     }
 
     /// Stores a retained message, sent to each new matching subscription.

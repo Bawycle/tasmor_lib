@@ -13,9 +13,10 @@ use tasmor_lib::command::{
     ColorTemperatureCommand, DimmerCommand, EnergyCommand, FadeCommand, FadeDurationCommand,
     HsbColorCommand, PowerCommand, StartupFadeCommand, StatusCommand,
 };
-use tasmor_lib::protocol::{HttpClient, HttpClientBuilder, Protocol};
+use tasmor_lib::error::ProtocolError;
+use tasmor_lib::protocol::{HttpClient, HttpClientBuilder, HttpConfig, Protocol};
 use tasmor_lib::types::{ColorTemperature, Dimmer, FadeDuration, HsbColor, PowerIndex, PowerState};
-use tasmor_lib::{Capabilities, Device};
+use tasmor_lib::{Capabilities, Device, Error};
 use wiremock::matchers::{method, query_param, query_param_contains};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1144,12 +1145,8 @@ mod device_status_commands {
 mod error_handling {
     use super::*;
 
-    // Note: build_without_probe() is designed to be resilient - it ignores errors
-    // during initial state query and returns an empty state. This is intentional
-    // because the device might not respond to all capability queries.
-    //
-    // The build() method (with probe) WILL fail if the device is unreachable,
-    // because capability detection requires a response.
+    // Building a device queries its state, so it fails if the device answers
+    // nothing. build_without_query() creates a device without contacting it.
 
     #[tokio::test]
     async fn build_with_probe_fails_on_server_error() {
@@ -1176,7 +1173,7 @@ mod error_handling {
     }
 
     #[tokio::test]
-    async fn build_without_probe_succeeds_with_empty_state_on_error() {
+    async fn build_without_probe_fails_when_every_query_fails() {
         let mock_server = MockServer::start().await;
 
         // Server returns 500 for all requests
@@ -1191,12 +1188,43 @@ mod error_handling {
             .build_without_probe()
             .await;
 
-        // build_without_probe is designed to succeed even if state query fails
-        assert!(result.is_ok());
+        assert!(result.is_err());
+    }
 
-        // But state should be empty/default
-        let (_device, state) = result.unwrap();
-        assert!(state.power(1).is_none());
+    #[tokio::test]
+    async fn state_query_stops_at_the_first_timeout() {
+        let mock_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(60)))
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+
+        let config = HttpConfig::new("127.0.0.1")
+            .with_port(mock_server.address().port())
+            .with_timeout(Duration::from_millis(100));
+        let device = Device::http_config(config)
+            .with_capabilities(Capabilities::rgbcct_light())
+            .build_without_query()
+            .unwrap();
+        let error = device.query_state().await.unwrap_err();
+
+        assert!(
+            matches!(error, Error::Protocol(ProtocolError::Timeout(100))),
+            "unexpected error: {error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn errors_do_not_reveal_the_password() {
+        let device = Device::http("127.0.0.1:59999")
+            .with_credentials("admin", "s3cret")
+            .build_without_query()
+            .unwrap();
+
+        let error = device.power_on().await.unwrap_err();
+
+        assert!(!format!("{error} {error:?}").contains("s3cret"));
     }
 
     #[tokio::test]
@@ -1265,16 +1293,11 @@ mod error_handling {
 
     #[tokio::test]
     async fn handles_connection_refused_during_command() {
-        // build_without_probe with connection refused still succeeds (resilient)
-        let result = Device::http("127.0.0.1:59999")
+        let device = Device::http("127.0.0.1:59999")
             .with_capabilities(Capabilities::basic())
-            .build_without_probe()
-            .await;
+            .build_without_query()
+            .unwrap();
 
-        assert!(result.is_ok());
-
-        // But commands should fail
-        let (device, _) = result.unwrap();
         let cmd_result = device.power_on().await;
         assert!(cmd_result.is_err());
     }

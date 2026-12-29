@@ -165,7 +165,9 @@ impl HttpDeviceBuilder {
     ///
     /// # Errors
     ///
-    /// Returns error if the HTTP client cannot be created or state query fails.
+    /// Returns error if the HTTP client cannot be created, or if the device does
+    /// not answer. Use [`build_without_query`](Self::build_without_query) to create
+    /// a device that may be unreachable.
     pub async fn build_without_probe(self) -> Result<(Device<HttpClient>, DeviceState), Error> {
         let client = self.config.into_client().map_err(Error::Protocol)?;
         let capabilities = self.capabilities.unwrap_or_default();
@@ -175,6 +177,39 @@ impl HttpDeviceBuilder {
         let initial_state = device.query_state().await?;
 
         Ok((device, initial_state))
+    }
+
+    /// Creates the device without contacting it.
+    ///
+    /// Use this for a device that may be unreachable, then call
+    /// [`Device::query_state`] when its state is needed.
+    ///
+    /// If capabilities were not set, defaults to [`Capabilities::default()`].
+    ///
+    /// # Errors
+    ///
+    /// Returns error if the HTTP client cannot be created.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tasmor_lib::{Capabilities, Device};
+    ///
+    /// # async fn example() -> tasmor_lib::Result<()> {
+    /// let device = Device::http("192.168.1.100")
+    ///     .with_capabilities(Capabilities::rgbcct_light())
+    ///     .build_without_query()?;
+    ///
+    /// match device.query_state().await {
+    ///     Ok(state) => println!("Power: {:?}", state.power(1)),
+    ///     Err(e) => println!("Unreachable: {e}"),
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn build_without_query(self) -> Result<Device<HttpClient>, Error> {
+        let client = self.config.into_client().map_err(Error::Protocol)?;
+        Ok(Device::new(client, self.capabilities.unwrap_or_default()))
     }
 }
 
