@@ -102,7 +102,7 @@ use crate::response::{
     HsbColorResponse, PowerResponse, RgbColorResponse, SchemeResponse, StartupFadeResponse,
     StatusParameters, StatusResponse, WakeupDurationResponse,
 };
-use crate::state::{DeviceIdentity, DeviceState, SystemInfo};
+use crate::state::{DeviceIdentity, DeviceState, StateChange, SystemInfo};
 use crate::subscription::CallbackRegistry;
 use crate::telemetry::TelemetryState;
 use crate::types::{
@@ -964,9 +964,9 @@ impl<P: Protocol> Device<P> {
     /// if device.capabilities().supports_energy_monitoring() {
     ///     let response = device.energy().await?;
     ///     if let Some(energy) = response.energy() {
-    ///         println!("Power: {} W", energy.power);
-    ///         println!("Voltage: {} V", energy.voltage);
-    ///         println!("Today: {} kWh", energy.today);
+    ///         println!("Power: {:?} W", energy.power);
+    ///         println!("Voltage: {:?} V", energy.voltage);
+    ///         println!("Today: {:?} kWh", energy.today);
     ///     }
     /// }
     /// # Ok(())
@@ -1255,8 +1255,9 @@ impl<P: Protocol> Device<P> {
 
         if self.capabilities.supports_energy_monitoring()
             && let Some(response) = query.record("energy", self.energy().await)?
+            && let Some(energy) = response.energy()
         {
-            apply_energy(state, &response);
+            state.apply(&StateChange::from(energy));
         }
 
         // Fade is a light feature, available with the dimmer
@@ -1341,25 +1342,6 @@ impl StateQuery {
             Some(error) if !self.answered => Err(error),
             _ => Ok(()),
         }
-    }
-}
-
-/// Copies energy readings to the device state.
-fn apply_energy(state: &mut DeviceState, response: &EnergyResponse) {
-    let Some(energy) = response.energy() else {
-        return;
-    };
-    state.set_power_consumption(energy.power);
-    state.set_voltage(energy.voltage);
-    state.set_current(energy.current);
-    state.set_energy_today(energy.today);
-    state.set_energy_yesterday(energy.yesterday);
-    state.set_energy_total(energy.total);
-    state.set_apparent_power(energy.apparent_power);
-    state.set_reactive_power(energy.reactive_power);
-    state.set_power_factor(energy.factor);
-    if let Some(start_time) = &energy.total_start_time {
-        state.set_total_start_time(start_time.clone());
     }
 }
 

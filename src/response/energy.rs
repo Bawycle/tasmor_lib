@@ -5,6 +5,7 @@
 
 //! Energy monitoring response parsing.
 
+use crate::state::StateChange;
 use crate::types::TasmotaDateTime;
 use serde::Deserialize;
 
@@ -42,8 +43,8 @@ use serde::Deserialize;
 /// }"#;
 /// let response: EnergyResponse = serde_json::from_str(json).unwrap();
 /// let energy = response.energy().unwrap();
-/// assert_eq!(energy.power, 45.0);
-/// assert_eq!(energy.voltage, 230.0);
+/// assert_eq!(energy.power, Some(45.0));
+/// assert_eq!(energy.voltage, Some(230.0));
 /// ```
 #[derive(Debug, Clone, Deserialize)]
 pub struct EnergyResponse {
@@ -69,37 +70,37 @@ impl EnergyResponse {
     /// Returns the current power consumption in Watts.
     #[must_use]
     pub fn power(&self) -> Option<f32> {
-        self.energy().map(|e| e.power)
+        self.energy().and_then(|e| e.power)
     }
 
     /// Returns the current voltage in Volts.
     #[must_use]
     pub fn voltage(&self) -> Option<f32> {
-        self.energy().map(|e| e.voltage)
+        self.energy().and_then(|e| e.voltage)
     }
 
     /// Returns the current in Amperes.
     #[must_use]
     pub fn current(&self) -> Option<f32> {
-        self.energy().map(|e| e.current)
+        self.energy().and_then(|e| e.current)
     }
 
     /// Returns the total energy consumed in kWh.
     #[must_use]
     pub fn total_energy(&self) -> Option<f32> {
-        self.energy().map(|e| e.total)
+        self.energy().and_then(|e| e.total)
     }
 
     /// Returns today's energy consumption in kWh.
     #[must_use]
     pub fn today_energy(&self) -> Option<f32> {
-        self.energy().map(|e| e.today)
+        self.energy().and_then(|e| e.today)
     }
 
     /// Returns yesterday's energy consumption in kWh.
     #[must_use]
     pub fn yesterday_energy(&self) -> Option<f32> {
-        self.energy().map(|e| e.yesterday)
+        self.energy().and_then(|e| e.yesterday)
     }
 
     /// Returns the AC frequency in Hz, or `None` for DC monitors or devices that do not report it.
@@ -123,6 +124,8 @@ pub struct SensorStatus {
 }
 
 /// Energy monitoring data.
+///
+/// A value that the device does not report is `None`, which is not the same as 0.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct EnergyData {
@@ -132,41 +135,41 @@ pub struct EnergyData {
 
     /// Total energy consumed in kWh.
     #[serde(default)]
-    pub total: f32,
+    pub total: Option<f32>,
 
     /// Yesterday's energy consumption in kWh.
     #[serde(default)]
-    pub yesterday: f32,
+    pub yesterday: Option<f32>,
 
     /// Today's energy consumption in kWh.
     #[serde(default)]
-    pub today: f32,
+    pub today: Option<f32>,
 
     /// Current power consumption in Watts.
     #[serde(default)]
-    pub power: f32,
+    pub power: Option<f32>,
 
     /// Apparent power in `VA`.
     #[serde(default)]
-    pub apparent_power: f32,
+    pub apparent_power: Option<f32>,
 
     /// Reactive power in `VAr`.
     #[serde(default)]
-    pub reactive_power: f32,
+    pub reactive_power: Option<f32>,
 
     /// Power factor (0-1).
     #[serde(default)]
-    pub factor: f32,
+    pub factor: Option<f32>,
 
     /// Voltage in Volts.
     #[serde(default)]
-    pub voltage: f32,
+    pub voltage: Option<f32>,
 
     /// Current in Amperes.
     #[serde(default)]
-    pub current: f32,
+    pub current: Option<f32>,
 
-    /// AC frequency in Hz. `None` for DC monitors or devices that do not report it.
+    /// AC frequency in Hz. Not reported by DC monitors.
     #[serde(default)]
     pub frequency: Option<f32>,
 }
@@ -174,21 +177,39 @@ pub struct EnergyData {
 impl EnergyData {
     /// Returns the power factor as a percentage (0-100).
     #[must_use]
-    pub fn power_factor_percent(&self) -> f32 {
-        self.factor * 100.0
+    pub fn power_factor_percent(&self) -> Option<f32> {
+        self.factor.map(|factor| factor * 100.0)
     }
 
     /// Returns whether the device is currently consuming power.
     #[must_use]
-    pub fn is_consuming(&self) -> bool {
-        self.power > 0.0
+    pub fn is_consuming(&self) -> Option<bool> {
+        self.power.map(|power| power > 0.0)
     }
 
     /// Calculates the estimated daily cost based on current power and price per kWh.
     #[must_use]
-    pub fn estimated_daily_cost(&self, price_per_kwh: f32) -> f32 {
-        let kwh_per_day = self.power * 24.0 / 1000.0;
-        kwh_per_day * price_per_kwh
+    pub fn estimated_daily_cost(&self, price_per_kwh: f32) -> Option<f32> {
+        self.power
+            .map(|power| power * 24.0 / 1000.0 * price_per_kwh)
+    }
+}
+
+impl From<&EnergyData> for StateChange {
+    fn from(energy: &EnergyData) -> Self {
+        Self::Energy {
+            power: energy.power,
+            voltage: energy.voltage,
+            current: energy.current,
+            apparent_power: energy.apparent_power,
+            reactive_power: energy.reactive_power,
+            power_factor: energy.factor,
+            energy_today: energy.today,
+            energy_yesterday: energy.yesterday,
+            energy_total: energy.total,
+            total_start_time: energy.total_start_time.clone(),
+            frequency: energy.frequency,
+        }
     }
 }
 
@@ -221,11 +242,11 @@ mod tests {
         let response: EnergyResponse = serde_json::from_str(json).unwrap();
         let energy = response.energy().unwrap();
 
-        assert_abs_diff_eq!(energy.power, 45.001, epsilon = 0.0001);
-        assert_abs_diff_eq!(energy.voltage, 229.987, epsilon = 0.001);
-        assert_abs_diff_eq!(energy.current, 0.196, epsilon = 0.001);
-        assert_abs_diff_eq!(energy.total, 123.456, epsilon = 0.001);
-        assert_abs_diff_eq!(energy.factor, 0.9, epsilon = 0.01);
+        assert_abs_diff_eq!(energy.power.unwrap(), 45.001, epsilon = 0.0001);
+        assert_abs_diff_eq!(energy.voltage.unwrap(), 229.987, epsilon = 0.001);
+        assert_abs_diff_eq!(energy.current.unwrap(), 0.196, epsilon = 0.001);
+        assert_abs_diff_eq!(energy.total.unwrap(), 123.456, epsilon = 0.001);
+        assert_abs_diff_eq!(energy.factor.unwrap(), 0.9, epsilon = 0.01);
     }
 
     #[test]
@@ -251,35 +272,35 @@ mod tests {
         let response: EnergyResponse = serde_json::from_str(json).unwrap();
         let energy = response.energy().unwrap();
 
-        assert_abs_diff_eq!(energy.power, 45.0, epsilon = f32::EPSILON);
-        assert_abs_diff_eq!(energy.voltage, 230.0, epsilon = f32::EPSILON);
-        assert_abs_diff_eq!(energy.current, 0.196, epsilon = 0.001);
-        assert_abs_diff_eq!(energy.total, 123.456, epsilon = 0.01);
-        assert_abs_diff_eq!(energy.factor, 0.9, epsilon = 0.01);
+        assert_abs_diff_eq!(energy.power.unwrap(), 45.0, epsilon = f32::EPSILON);
+        assert_abs_diff_eq!(energy.voltage.unwrap(), 230.0, epsilon = f32::EPSILON);
+        assert_abs_diff_eq!(energy.current.unwrap(), 0.196, epsilon = 0.001);
+        assert_abs_diff_eq!(energy.total.unwrap(), 123.456, epsilon = 0.01);
+        assert_abs_diff_eq!(energy.factor.unwrap(), 0.9, epsilon = 0.01);
     }
 
     #[test]
     fn energy_helper_methods_0() {
         let energy = EnergyData {
             total_start_time: None,
-            total: 100.0,
-            yesterday: 2.0,
-            today: 1.0,
-            power: 100.0,
-            apparent_power: 110.0,
-            reactive_power: 20.0,
-            factor: 0.9,
-            voltage: 230.0,
-            current: 0.435,
+            total: Some(100.0),
+            yesterday: Some(2.0),
+            today: Some(1.0),
+            power: Some(100.0),
+            apparent_power: Some(110.0),
+            reactive_power: Some(20.0),
+            factor: Some(0.9),
+            voltage: Some(230.0),
+            current: Some(0.435),
             frequency: None,
         };
 
-        assert!(energy.is_consuming());
-        assert_abs_diff_eq!(energy.power_factor_percent(), 90.0, epsilon = 0.01);
+        assert_eq!(energy.is_consuming(), Some(true));
+        assert_abs_diff_eq!(energy.power_factor_percent().unwrap(), 90.0, epsilon = 0.01);
 
         // 100W * 24h / 1000 = 2.4 kWh/day
         // 2.4 kWh * 0.15€/kWh = 0.36€/day
-        let cost = energy.estimated_daily_cost(0.15);
+        let cost = energy.estimated_daily_cost(0.15).unwrap();
         assert_abs_diff_eq!(cost, 0.36, epsilon = 0.01);
     }
 
@@ -287,24 +308,24 @@ mod tests {
     fn energy_helper_methods_1() {
         let energy = EnergyData {
             total_start_time: None,
-            total: 100.0,
-            yesterday: 2.0,
-            today: 1.0,
-            power: 100.001,
-            apparent_power: 110.002,
-            reactive_power: 20.003,
-            factor: 0.9,
-            voltage: 230.004,
-            current: 0.435,
+            total: Some(100.0),
+            yesterday: Some(2.0),
+            today: Some(1.0),
+            power: Some(100.001),
+            apparent_power: Some(110.002),
+            reactive_power: Some(20.003),
+            factor: Some(0.9),
+            voltage: Some(230.004),
+            current: Some(0.435),
             frequency: None,
         };
 
-        assert!(energy.is_consuming());
-        assert!((energy.power_factor_percent() - 90.0).abs() < f32::EPSILON);
+        assert_eq!(energy.is_consuming(), Some(true));
+        assert!((energy.power_factor_percent().unwrap() - 90.0).abs() < f32::EPSILON);
 
         // 100W * 24h / 1000 = 2.4 kWh/day
         // 2.4 kWh * 0.15€/kWh = 0.36€/day
-        let cost = energy.estimated_daily_cost(0.15);
+        let cost = energy.estimated_daily_cost(0.15).unwrap();
         assert!((cost - 0.36).abs() < 0.01);
     }
 
@@ -437,5 +458,19 @@ mod tests {
         let energy = response.energy().unwrap();
 
         assert!(energy.frequency.is_none());
+    }
+
+    #[test]
+    fn a_missing_value_is_not_zero() {
+        let json = r#"{"StatusSNS":{"ENERGY":{"Power":0}}}"#;
+
+        let response: EnergyResponse = serde_json::from_str(json).unwrap();
+        let energy = response.energy().unwrap();
+
+        assert_eq!(response.power(), Some(0.0));
+        assert_eq!(energy.is_consuming(), Some(false));
+        assert_eq!(response.total_energy(), None);
+        assert_eq!(response.voltage(), None);
+        assert_eq!(energy.power_factor_percent(), None);
     }
 }

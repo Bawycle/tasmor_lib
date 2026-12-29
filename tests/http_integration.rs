@@ -1022,8 +1022,8 @@ mod device_energy_commands {
         let response = device.energy().await.unwrap();
 
         let energy = response.energy().unwrap();
-        assert_abs_diff_eq!(energy.power, 45.0, epsilon = 1e-6);
-        assert_abs_diff_eq!(energy.voltage, 230.0, epsilon = 1e-6);
+        assert_abs_diff_eq!(energy.power.unwrap(), 45.0, epsilon = 1e-6);
+        assert_abs_diff_eq!(energy.voltage.unwrap(), 230.0, epsilon = 1e-6);
     }
 
     #[tokio::test]
@@ -1053,8 +1053,28 @@ mod device_energy_commands {
         let response = device.energy().await.unwrap();
 
         let energy = response.energy().unwrap();
-        assert_abs_diff_eq!(energy.power, 45.123, epsilon = 0.001);
-        assert_abs_diff_eq!(energy.voltage, 230.234, epsilon = 0.001);
+        assert_abs_diff_eq!(energy.power.unwrap(), 45.123, epsilon = 0.001);
+        assert_abs_diff_eq!(energy.voltage.unwrap(), 230.234, epsilon = 0.001);
+    }
+
+    #[tokio::test]
+    async fn state_has_only_the_measurements_sent() {
+        let mock_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(query_param("cmnd", "Status 10"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "StatusSNS": {"ENERGY": {"Power": 0, "Frequency": 50}}
+            })))
+            .mount(&mock_server)
+            .await;
+
+        let device = create_energy_device(&mock_server).await;
+        let state = device.query_state().await.unwrap();
+
+        assert_eq!(state.power_consumption(), Some(0.0));
+        assert_eq!(state.frequency(), Some(50.0));
+        assert_eq!(state.energy_total(), None);
+        assert_eq!(state.voltage(), None);
     }
 
     #[tokio::test]

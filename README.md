@@ -322,7 +322,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Reset total energy counter
     let updated = device.reset_energy_total().await?;
     if let Some(energy) = updated.energy() {
-        println!("Reset! New total: {} kWh", energy.total);
+        println!("Reset! New total: {:?} kWh", energy.total);
     }
 
     Ok(())

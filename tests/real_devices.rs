@@ -628,16 +628,16 @@ mod http_protocol {
         let energy = response.energy().expect("Should have energy data");
 
         println!("Energy data:");
-        println!("  Power: {} W", energy.power);
-        println!("  Voltage: {} V", energy.voltage);
-        println!("  Current: {} A", energy.current);
-        println!("  Today: {} kWh", energy.today);
-        println!("  Total: {} kWh", energy.total);
-        println!("  Power factor: {}", energy.factor);
+        println!("  Power: {:?} W", energy.power);
+        println!("  Voltage: {:?} V", energy.voltage);
+        println!("  Current: {:?} A", energy.current);
+        println!("  Today: {:?} kWh", energy.today);
+        println!("  Total: {:?} kWh", energy.total);
+        println!("  Power factor: {:?}", energy.factor);
 
         // Basic sanity checks
         assert!(
-            energy.voltage > 200.0 && energy.voltage < 250.0,
+            energy.voltage.is_some_and(|v| v > 200.0 && v < 250.0),
             "Voltage should be ~230V"
         );
     }
@@ -1306,9 +1306,9 @@ mod mqtt_protocol {
         let energy = response.energy().expect("Should have energy data");
 
         println!("MQTT Energy data:");
-        println!("  Power: {} W", energy.power);
-        println!("  Voltage: {} V", energy.voltage);
-        println!("  Current: {} A", energy.current);
+        println!("  Power: {:?} W", energy.power);
+        println!("  Voltage: {:?} V", energy.voltage);
+        println!("  Current: {:?} A", energy.current);
 
         device.disconnect().await;
         broker.disconnect().await.unwrap();
