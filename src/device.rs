@@ -212,7 +212,7 @@ impl<P: Protocol> std::fmt::Debug for Device<P> {
 
 impl<P: Protocol> Device<P> {
     /// Creates a new device with the specified protocol and capabilities.
-    #[cfg(any(feature = "http", test))]
+    #[cfg(feature = "http")]
     pub(crate) fn new(protocol: P, capabilities: Capabilities) -> Self {
         Self::with_callbacks(protocol, capabilities, Arc::new(CallbackRegistry::new()))
     }
