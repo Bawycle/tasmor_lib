@@ -24,7 +24,7 @@ mqtt = ["dep:paho-mqtt", "dep:zeroize"]
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
-paho-mqtt = { version = "0.14", optional = true }
+paho-mqtt = { version = "0.14.2", optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"], optional = true }
 zeroize = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"] }
