@@ -388,8 +388,6 @@ impl StatusSnsResponse {
 #[cfg(test)]
 mod tests {
     use approx::assert_abs_diff_eq;
-    use chrono::Datelike;
-    use chrono::Timelike;
 
     use super::*;
 
@@ -705,7 +703,7 @@ mod tests {
             let dt = total_start_time.as_ref().expect("Should have datetime");
             assert!(dt.has_timezone());
             let tz_dt = dt.to_datetime().expect("Should have timezone");
-            assert_eq!(tz_dt.offset().local_minus_utc(), 3600); // +1 hour
+            assert_eq!(tz_dt.offset().seconds(), 3600); // +1 hour
         } else {
             panic!("Expected StateChange::Energy");
         }

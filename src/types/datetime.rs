@@ -29,14 +29,18 @@
 //! let dt: TasmotaDateTime = "2024-01-15T10:30:00+01:00".parse().unwrap();
 //! assert!(dt.timezone_offset().is_some());
 //!
-//! // Format using chrono's format method
-//! println!("Date: {}", dt.naive().format("%Y-%m-%d"));
-//! println!("French: {}", dt.naive().format("%d/%m/%Y"));
+//! // Format using jiff's strftime method
+//! println!("Date: {}", dt.naive().strftime("%Y-%m-%d"));
+//! println!("French: {}", dt.naive().strftime("%d/%m/%Y"));
 //! ```
 
 use std::str::FromStr;
 
-use chrono::{DateTime, FixedOffset, NaiveDateTime, TimeZone, Utc};
+use jiff::civil::DateTime;
+use jiff::fmt::strtime::BrokenDownTime;
+use jiff::fmt::temporal::Pieces;
+use jiff::tz::Offset;
+use jiff::{Timestamp, ZonedDateTime};
 
 /// Error returned when parsing a datetime string fails.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,7 +91,7 @@ impl std::error::Error for DateTimeParseError {}
 ///
 /// # Formatting
 ///
-/// Use chrono's `format()` method on `naive()` or `to_datetime()` for
+/// Use jiff's `strftime()` method on `naive()` or `to_datetime()` for
 /// custom formatting:
 ///
 /// ```
@@ -96,20 +100,20 @@ impl std::error::Error for DateTimeParseError {}
 /// let dt: TasmotaDateTime = "2024-01-15T10:30:00".parse().unwrap();
 ///
 /// // ISO date
-/// assert_eq!(dt.naive().format("%Y-%m-%d").to_string(), "2024-01-15");
+/// assert_eq!(dt.naive().strftime("%Y-%m-%d").to_string(), "2024-01-15");
 ///
 /// // European format
-/// assert_eq!(dt.naive().format("%d/%m/%Y").to_string(), "15/01/2024");
+/// assert_eq!(dt.naive().strftime("%d/%m/%Y").to_string(), "15/01/2024");
 ///
 /// // Full datetime
-/// assert_eq!(dt.naive().format("%Y-%m-%d %H:%M:%S").to_string(), "2024-01-15 10:30:00");
+/// assert_eq!(dt.naive().strftime("%Y-%m-%d %H:%M:%S").to_string(), "2024-01-15 10:30:00");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TasmotaDateTime {
     /// The naive datetime (without timezone).
-    naive: NaiveDateTime,
-    /// The timezone offset in seconds east of UTC, if known.
-    offset_secs: Option<i32>,
+    naive: DateTime,
+    /// The timezone offset, if known.
+    offset: Option<Offset>,
 }
 
 impl serde::Serialize for TasmotaDateTime {
@@ -118,11 +122,10 @@ impl serde::Serialize for TasmotaDateTime {
         S: serde::Serializer,
     {
         // Serialize as ISO 8601 string
-        if let Some(offset) = self.timezone_offset() {
-            let dt = self.naive.and_local_timezone(offset).unwrap();
-            serializer.serialize_str(&dt.to_rfc3339())
+        if let Some(offset) = self.offset {
+            serializer.collect_str(&Pieces::from(self.naive).with_offset(offset))
         } else {
-            serializer.serialize_str(&self.naive.format("%Y-%m-%dT%H:%M:%S").to_string())
+            serializer.collect_str(&self.naive.strftime("%Y-%m-%dT%H:%M:%S"))
         }
     }
 }
@@ -176,59 +179,53 @@ impl TasmotaDateTime {
         // Distinguish between seconds and milliseconds based on magnitude
         // Seconds: 10 digits (until year 2286)
         // Milliseconds: 13 digits
-        let datetime = if timestamp > 9_999_999_999 {
-            // Milliseconds
-            let secs = timestamp / 1000;
-            // Safe: (0..999) * 1_000_000 fits in u32
-            let nsecs = u32::try_from((timestamp % 1000) * 1_000_000).ok()?;
-            Utc.timestamp_opt(secs, nsecs).single()?
+        let timestamp = if timestamp > 9_999_999_999 {
+            Timestamp::from_millisecond(timestamp)
         } else {
-            // Seconds
-            Utc.timestamp_opt(timestamp, 0).single()?
-        };
+            Timestamp::from_second(timestamp)
+        }
+        .ok()?;
 
         Some(Self {
-            naive: datetime.naive_utc(),
-            offset_secs: Some(0), // UTC
+            naive: Offset::UTC.to_datetime(timestamp),
+            offset: Some(Offset::UTC),
         })
     }
 
     /// Parses an ISO 8601 datetime with timezone.
     fn parse_iso_with_tz(s: &str) -> Option<Self> {
-        // Try parsing with timezone offset
-        let datetime = DateTime::parse_from_rfc3339(s).ok()?;
-        Some(Self {
-            naive: datetime.naive_local(),
-            offset_secs: Some(datetime.offset().local_minus_utc()),
+        // `%:z` does not accept the `Z` designator
+        let (s, designator) = match s.strip_suffix(['Z', 'z']) {
+            Some(rest) => (rest, Some(Offset::UTC)),
+            None => (s, None),
+        };
+        let formats: &[&str] = if designator.is_some() {
+            &["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S%.f"]
+        } else {
+            &["%Y-%m-%dT%H:%M:%S%.f%:z", "%Y-%m-%d %H:%M:%S%.f%:z"]
+        };
+
+        formats.iter().find_map(|format| {
+            let parsed = BrokenDownTime::parse(format, s).ok()?;
+            Some(Self {
+                naive: parsed.to_datetime().ok()?,
+                offset: Some(designator.or_else(|| parsed.offset())?),
+            })
         })
     }
 
     /// Parses an ISO 8601 datetime without timezone.
     fn parse_iso_naive(s: &str) -> Option<Self> {
-        // Try common formats
-        let formats = [
-            "%Y-%m-%dT%H:%M:%S",
-            "%Y-%m-%dT%H:%M:%S%.f",
-            "%Y-%m-%d %H:%M:%S",
-            "%Y-%m-%d %H:%M:%S%.f",
-        ];
-
-        for fmt in &formats {
-            if let Ok(naive) = NaiveDateTime::parse_from_str(s, fmt) {
-                return Some(Self {
-                    naive,
-                    offset_secs: None,
-                });
-            }
-        }
-
-        None
+        ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S%.f"]
+            .iter()
+            .find_map(|format| DateTime::strptime(format, s).ok())
+            .map(Self::from)
     }
 
     /// Returns the naive datetime (without timezone information).
     ///
     /// This is always available regardless of whether the original
-    /// timestamp included timezone information. Use chrono's `format()`
+    /// timestamp included timezone information. Use jiff's `strftime()`
     /// method for custom formatting.
     ///
     /// # Examples
@@ -238,15 +235,14 @@ impl TasmotaDateTime {
     ///
     /// let dt: TasmotaDateTime = "2024-01-15T10:30:00".parse().unwrap();
     ///
-    /// // Access chrono's NaiveDateTime methods
-    /// use chrono::Datelike;
+    /// // Access jiff's civil::DateTime methods
     /// assert_eq!(dt.naive().year(), 2024);
     ///
     /// // Format as needed
-    /// let date_str = dt.naive().format("%Y-%m-%d").to_string();
+    /// let date_str = dt.naive().strftime("%Y-%m-%d").to_string();
     /// ```
     #[must_use]
-    pub const fn naive(&self) -> NaiveDateTime {
+    pub const fn naive(&self) -> DateTime {
         self.naive
     }
 
@@ -256,16 +252,17 @@ impl TasmotaDateTime {
     /// - The original timestamp included a timezone offset
     /// - The timestamp was in Unix epoch format (UTC)
     #[must_use]
-    pub fn timezone_offset(&self) -> Option<FixedOffset> {
-        self.offset_secs.and_then(FixedOffset::east_opt)
+    pub const fn timezone_offset(&self) -> Option<Offset> {
+        self.offset
     }
 
     /// Returns the timezone-aware datetime, if the timezone is known.
     ///
     /// # Returns
     ///
-    /// Returns `Some(DateTime<FixedOffset>)` if the timezone was known,
-    /// `None` if only the naive datetime is available.
+    /// Returns `Some(ZonedDateTime)` with a fixed-offset time zone if the
+    /// timezone was known, `None` if only the naive datetime is available or if
+    /// the instant is outside the range supported by [`jiff::Timestamp`].
     ///
     /// # Examples
     ///
@@ -276,18 +273,18 @@ impl TasmotaDateTime {
     /// let datetime = dt.to_datetime().unwrap();
     ///
     /// // Format with timezone
-    /// println!("{}", datetime.format("%Y-%m-%d %H:%M:%S %z"));
+    /// println!("{}", datetime.strftime("%Y-%m-%d %H:%M:%S %z"));
     /// ```
     #[must_use]
-    pub fn to_datetime(&self) -> Option<DateTime<FixedOffset>> {
-        self.timezone_offset()
-            .and_then(|tz| self.naive.and_local_timezone(tz).single())
+    pub fn to_datetime(&self) -> Option<ZonedDateTime> {
+        self.offset
+            .and_then(|offset| self.naive.to_zoned_datetime(offset.to_time_zone()).ok())
     }
 
     /// Returns true if the timezone is known.
     #[must_use]
     pub const fn has_timezone(&self) -> bool {
-        self.offset_secs.is_some()
+        self.offset.is_some()
     }
 }
 
@@ -314,32 +311,40 @@ impl FromStr for TasmotaDateTime {
     }
 }
 
-impl From<NaiveDateTime> for TasmotaDateTime {
-    fn from(naive: NaiveDateTime) -> Self {
+impl From<DateTime> for TasmotaDateTime {
+    fn from(naive: DateTime) -> Self {
         Self {
             naive,
-            offset_secs: None,
+            offset: None,
         }
     }
 }
 
-impl From<DateTime<FixedOffset>> for TasmotaDateTime {
-    fn from(datetime: DateTime<FixedOffset>) -> Self {
+/// Keeps the UTC offset in effect at that instant. The IANA time zone name,
+/// if any, is not preserved.
+impl From<ZonedDateTime> for TasmotaDateTime {
+    fn from(datetime: ZonedDateTime) -> Self {
         Self {
-            naive: datetime.naive_local(),
-            offset_secs: Some(datetime.offset().local_minus_utc()),
+            naive: datetime.datetime(),
+            offset: Some(datetime.offset()),
         }
     }
 }
 
 impl std::fmt::Display for TasmotaDateTime {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if let Some(dt) = self.to_datetime() {
-            // Use chrono's RFC 3339 format for timezone-aware datetimes
-            write!(f, "{}", dt.format("%Y-%m-%d %H:%M:%S %:z"))
+        if let Some(offset) = self.offset {
+            // Format without converting to an instant, which fails near the
+            // limits of the supported range
+            let mut time = BrokenDownTime::from(self.naive);
+            time.set_offset(Some(offset));
+            let formatted = time
+                .to_string("%Y-%m-%d %H:%M:%S %:z")
+                .map_err(|_| std::fmt::Error)?;
+            f.write_str(&formatted)
         } else {
             // Use standard format for naive datetimes
-            write!(f, "{}", self.naive.format("%Y-%m-%d %H:%M:%S"))
+            write!(f, "{}", self.naive.strftime("%Y-%m-%d %H:%M:%S"))
         }
     }
 }
@@ -347,7 +352,7 @@ impl std::fmt::Display for TasmotaDateTime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{Datelike, Timelike};
+    use jiff::{civil, tz};
 
     #[test]
     fn parse_iso_without_timezone() {
@@ -367,7 +372,7 @@ mod tests {
         assert_eq!(dt.naive().hour(), 10);
         assert!(dt.has_timezone());
         let offset = dt.timezone_offset().unwrap();
-        assert_eq!(offset.local_minus_utc(), 3600); // +1 hour
+        assert_eq!(offset.seconds(), 3600); // +1 hour
     }
 
     #[test]
@@ -375,7 +380,7 @@ mod tests {
         let dt: TasmotaDateTime = "2024-01-15T10:30:00-05:00".parse().unwrap();
         assert!(dt.has_timezone());
         let offset = dt.timezone_offset().unwrap();
-        assert_eq!(offset.local_minus_utc(), -5 * 3600); // -5 hours
+        assert_eq!(offset.seconds(), -5 * 3600); // -5 hours
     }
 
     #[test]
@@ -383,7 +388,7 @@ mod tests {
         let dt: TasmotaDateTime = "2024-01-15T10:30:00Z".parse().unwrap();
         assert!(dt.has_timezone());
         let offset = dt.timezone_offset().unwrap();
-        assert_eq!(offset.local_minus_utc(), 0);
+        assert_eq!(offset.seconds(), 0);
     }
 
     #[test]
@@ -433,39 +438,47 @@ mod tests {
     }
 
     #[test]
-    fn custom_formatting_with_chrono() {
+    fn display_keeps_offset_outside_timestamp_range() {
+        let dt: TasmotaDateTime = "9999-12-31T10:30:00+01:00".parse().unwrap();
+        assert!(dt.to_datetime().is_none());
+        assert_eq!(format!("{dt}"), "9999-12-31 10:30:00 +01:00");
+    }
+
+    #[test]
+    fn custom_formatting_with_jiff() {
         let dt: TasmotaDateTime = "2024-01-15T10:30:00".parse().unwrap();
 
-        // Users can format however they want using chrono
-        assert_eq!(dt.naive().format("%Y-%m-%d").to_string(), "2024-01-15");
-        assert_eq!(dt.naive().format("%d/%m/%Y").to_string(), "15/01/2024");
+        // Users can format however they want using jiff
+        assert_eq!(dt.naive().strftime("%Y-%m-%d").to_string(), "2024-01-15");
+        assert_eq!(dt.naive().strftime("%d/%m/%Y").to_string(), "15/01/2024");
         assert_eq!(
-            dt.naive().format("%B %d, %Y").to_string(),
+            dt.naive().strftime("%B %d, %Y").to_string(),
             "January 15, 2024"
         );
     }
 
     #[test]
-    fn from_naive_datetime() {
-        let naive =
-            NaiveDateTime::parse_from_str("2024-01-15 10:30:00", "%Y-%m-%d %H:%M:%S").unwrap();
+    fn from_civil_datetime() {
+        let naive = civil::date(2024, 1, 15).at(10, 30, 0, 0);
         let dt = TasmotaDateTime::from(naive);
         assert!(!dt.has_timezone());
         assert_eq!(dt.naive(), naive);
     }
 
     #[test]
-    fn from_datetime_with_offset() {
-        let datetime = DateTime::parse_from_rfc3339("2024-01-15T10:30:00+01:00").unwrap();
-        let dt = TasmotaDateTime::from(datetime);
+    fn from_zoned_datetime_keeps_offset() {
+        let datetime = civil::date(2024, 1, 15)
+            .at(10, 30, 0, 0)
+            .to_zoned_datetime(tz::offset(1).to_time_zone())
+            .unwrap();
+        let dt = TasmotaDateTime::from(datetime.clone());
         assert!(dt.has_timezone());
         assert_eq!(dt.to_datetime(), Some(datetime));
     }
 
     #[test]
     fn into_conversion() {
-        let naive =
-            NaiveDateTime::parse_from_str("2024-01-15 10:30:00", "%Y-%m-%d %H:%M:%S").unwrap();
+        let naive = civil::date(2024, 1, 15).at(10, 30, 0, 0);
 
         // Test Into trait (automatically derived from From)
         let dt: TasmotaDateTime = naive.into();
@@ -484,5 +497,62 @@ mod tests {
         let err = DateTimeParseError::new("bad input");
         assert!(err.to_string().contains("bad input"));
         assert!(err.to_string().contains("ISO 8601"));
+    }
+
+    #[test]
+    fn serializes_without_timezone() {
+        let dt: TasmotaDateTime = "2024-01-15T10:30:00".parse().unwrap();
+        assert_eq!(
+            serde_json::to_string(&dt).unwrap(),
+            r#""2024-01-15T10:30:00""#
+        );
+    }
+
+    #[test]
+    fn serializes_with_timezone_offset() {
+        let dt: TasmotaDateTime = "2024-01-15T10:30:00-05:30".parse().unwrap();
+        assert_eq!(
+            serde_json::to_string(&dt).unwrap(),
+            r#""2024-01-15T10:30:00-05:30""#
+        );
+    }
+
+    #[test]
+    fn serializes_epoch_as_utc() {
+        let dt: TasmotaDateTime = "1705314600".parse().unwrap();
+        assert_eq!(
+            serde_json::to_string(&dt).unwrap(),
+            r#""2024-01-15T10:30:00+00:00""#
+        );
+    }
+
+    #[test]
+    fn deserializes_what_it_serialized() {
+        for input in [
+            "2024-01-15T10:30:00",
+            "2024-01-15T10:30:00+01:00",
+            "1705314600123",
+        ] {
+            let dt: TasmotaDateTime = input.parse().unwrap();
+            let json = serde_json::to_string(&dt).unwrap();
+            assert_eq!(serde_json::from_str::<TasmotaDateTime>(&json).unwrap(), dt);
+        }
+    }
+
+    #[test]
+    fn rejects_incomplete_or_annotated_timestamps() {
+        for input in [
+            "2024-01-15",
+            "2024-01-15T10:30",
+            "20240115T103000",
+            "2024-01-15T10:30:00[Europe/Paris]",
+            "2024-01-15T10:30:00+01:00[Europe/Paris]",
+            "2024-01-15T10:30:00 trailing",
+        ] {
+            assert!(
+                input.parse::<TasmotaDateTime>().is_err(),
+                "{input} should be rejected"
+            );
+        }
     }
 }

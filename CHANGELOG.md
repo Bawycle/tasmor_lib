@@ -23,6 +23,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING**: `TasmotaDateTime` now uses [`jiff`](https://docs.rs/jiff) types instead of
+  `chrono` types, because `chrono` is no longer maintained (RUSTSEC-2026-0543):
+
+  | Item | Before | After |
+  |------|--------|-------|
+  | `naive()` | `chrono::NaiveDateTime` | `jiff::civil::DateTime` |
+  | `timezone_offset()` | `Option<chrono::FixedOffset>` | `Option<jiff::tz::Offset>` |
+  | `to_datetime()` | `Option<chrono::DateTime<FixedOffset>>` | `Option<jiff::ZonedDateTime>` |
+  | `From` | `NaiveDateTime`, `DateTime<FixedOffset>` | `civil::DateTime`, `ZonedDateTime` |
+
+  To migrate, add `jiff = "1"` to your dependencies, replace `.format(...)` with
+  `.strftime(...)` and `local_minus_utc()` with `seconds()`. The `Datelike` and `Timelike`
+  imports are no longer needed.
+- Serialized `TasmotaDateTime` values with a timezone no longer pad fractional seconds
+  with trailing zeros (`.52` instead of `.520`).
 - The internal paho→Tokio event bridge now uses a **bounded** channel (default capacity 1024)
   instead of an unbounded one. This bounds memory under sustained load; overflow events are
   dropped (counted via `dropped_event_count()`) and logged at `WARN` rather than queued
