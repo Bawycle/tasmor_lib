@@ -126,7 +126,8 @@ pub enum ProtocolError {
 #[cfg(feature = "http")]
 impl From<reqwest::Error> for ProtocolError {
     fn from(e: reqwest::Error) -> Self {
-        Self::Http(e.to_string())
+        // Tasmota expects the password in the URL: keep it out of the message.
+        Self::Http(e.without_url().to_string())
     }
 }
 
