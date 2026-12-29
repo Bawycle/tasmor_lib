@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `build()` over MQTT returns an error when an answer needed to detect the capabilities is
+  lost or incomplete. The device was previously created without these capabilities, which
+  turned a color light into a plain switch. `discover_devices()` skips such a device, with a
+  warning.
+- The result of a command sent by another program is no longer taken for the description of
+  the device during this detection.
+- `build()` over MQTT detects every relay and the module of the device. It always reported a
+  single relay. Capabilities saved by an application for a device with several relays must be
+  detected again.
+- `Device::status()` over MQTT contains the sensor data (`StatusResponse::sensors`), as over
+  HTTP. It was always absent.
+- Two programs with the same process id, such as two containers, no longer disconnect each
+  other from the broker. The MQTT client identifier is now random (`tasmor_` followed by 16
+  hexadecimal digits) instead of containing the process id. It is written to the log when
+  the connection is made.
+
 ## [0.12.0] - 2026-12-29
 
 ### Added

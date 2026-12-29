@@ -17,7 +17,20 @@ use std::time::Duration;
 
 const CONNACK: &[u8] = &[0x20, 2, 0, 0];
 const PINGRESP: &[u8] = &[0xd0, 0];
-const STATUS_SUFFIXES: [&str; 9] = ["", "1", "2", "3", "4", "5", "6", "7", "11"];
+/// Each part of the status: the suffix of its topic, and its content. As with
+/// Tasmota, the relays are described by the part without a number.
+const STATUS_PARTS: [(&str, &str); 10] = [
+    ("", r#"{"Status":{"Module":18,"FriendlyName":["Light"]}}"#),
+    ("1", r#"{"StatusPRM":{}}"#),
+    ("2", "{}"),
+    ("3", "{}"),
+    ("4", "{}"),
+    ("5", "{}"),
+    ("6", "{}"),
+    ("7", "{}"),
+    ("10", r#"{"StatusSNS":{"Time":"2026-01-01T00:00:00"}}"#),
+    ("11", r#"{"StatusSTS":{}}"#),
+];
 /// What Tasmota answers to a command it does not support.
 const UNKNOWN_COMMAND: &str = r#"{"Command":"Unknown"}"#;
 
@@ -25,8 +38,10 @@ const UNKNOWN_COMMAND: &str = r#"{"Command":"Unknown"}"#;
 #[derive(Clone)]
 pub struct Light {
     answers: BTreeMap<&'static str, String>,
-    /// Content of `StatusSTS`, the runtime state in the answer to `Status`.
-    runtime_state: String,
+    /// Parts of the status, by topic suffix.
+    status: BTreeMap<&'static str, String>,
+    /// Whether another program's result comes before each part of the status.
+    is_shared: bool,
     /// Commands answered late, so that a later command is answered first.
     slow: BTreeSet<&'static str>,
 }
@@ -42,7 +57,10 @@ impl Light {
         ];
         Self {
             answers: answers.map(|(name, json)| (name, json.into())).into(),
-            runtime_state: "{}".to_string(),
+            status: STATUS_PARTS
+                .map(|(suffix, json)| (suffix, json.into()))
+                .into(),
+            is_shared: false,
             slow: BTreeSet::new(),
         }
     }
@@ -54,8 +72,26 @@ impl Light {
     }
 
     /// Sets the runtime state sent in the answer to `Status`.
-    pub fn with_runtime_state(mut self, json: &str) -> Self {
-        self.runtime_state = json.to_string();
+    pub fn with_runtime_state(self, json: &str) -> Self {
+        self.with_status("11", &format!(r#"{{"StatusSTS":{json}}}"#))
+    }
+
+    /// Sets the content of a part of the status, given its topic suffix.
+    pub fn with_status(mut self, suffix: &'static str, json: &str) -> Self {
+        self.status.insert(suffix, json.to_string());
+        self
+    }
+
+    /// Makes a part of the status never arrive.
+    pub fn losing_status(mut self, suffix: &str) -> Self {
+        self.status.remove(suffix);
+        self
+    }
+
+    /// Makes the result of another program's command arrive before each part of
+    /// the status.
+    pub fn shared_with_another_program(mut self) -> Self {
+        self.is_shared = true;
         self
     }
 
@@ -65,17 +101,20 @@ impl Light {
         self
     }
 
-    fn answers_to(&self, topic: &str, command: &str) -> Vec<(String, String)> {
+    fn answers_to(&self, topic: &str, command: &str, argument: &str) -> Vec<(String, String)> {
         if command == "Status" {
-            let status = |suffix| {
-                let payload = if suffix == "11" {
-                    format!(r#"{{"StatusSTS":{}}}"#, self.runtime_state)
-                } else {
-                    "{}".to_string()
-                };
-                (format!("stat/{topic}/STATUS{suffix}"), payload)
-            };
-            return STATUS_SUFFIXES.map(status).into();
+            return self
+                .status
+                .iter()
+                .filter(|(suffix, _)| argument == "0" || **suffix == argument)
+                .flat_map(|(suffix, json)| {
+                    let foreign = self
+                        .is_shared
+                        .then(|| (format!("stat/{topic}/RESULT"), r#"{"Fade":"OFF"}"#.into()));
+                    let part = (format!("stat/{topic}/STATUS{suffix}"), json.clone());
+                    foreign.into_iter().chain([part])
+                })
+                .collect();
         }
         let answer = self
             .answers
@@ -90,6 +129,8 @@ struct State {
     socket: Option<TcpStream>,
     /// Connections accepted since the start.
     accepted: usize,
+    /// Client identifier of each connection, in order.
+    client_ids: Vec<String>,
     /// Connections currently open.
     open: usize,
     filters: BTreeSet<String>,
@@ -162,6 +203,11 @@ impl FakeBroker {
         self.lock().commands.clone()
     }
 
+    /// Client identifier of each connection since the start, in order.
+    pub fn client_ids(&self) -> Vec<String> {
+        self.lock().client_ids.clone()
+    }
+
     /// Number of connections accepted since the start.
     pub fn accepted_connections(&self) -> usize {
         self.lock().accepted
@@ -203,15 +249,20 @@ impl FakeBroker {
     fn handle(&self, header: u8, body: &[u8]) {
         let mut state = self.lock();
         match header >> 4 {
-            1 => state.send(CONNACK),
+            1 => {
+                // After the protocol name, its level, the flags and the keep-alive.
+                state.client_ids.push(read_string(body, 10).to_string());
+                state.send(CONNACK);
+            }
             3 => {
                 let topic = read_string(body, 0);
-                let end = 2 + topic.len();
+                let mut end = 2 + topic.len();
                 if header & 0x06 != 0 {
                     state.send(&[0x40, 2, body[end], body[end + 1]]);
+                    end += 2;
                 }
                 drop(state);
-                self.answer(topic);
+                self.answer(topic, std::str::from_utf8(&body[end..]).unwrap());
             }
             8 => state.subscribe([body[0], body[1]], read_string(body, 2)),
             10 => {
@@ -224,7 +275,7 @@ impl FakeBroker {
     }
 
     /// Answers a command on behalf of each light it is addressed to.
-    fn answer(&self, command_topic: &str) {
+    fn answer(&self, command_topic: &str, argument: &str) {
         let mut parts = command_topic.split('/');
         let (Some("cmnd"), Some(target), Some(command)) =
             (parts.next(), parts.next(), parts.next())
@@ -239,7 +290,7 @@ impl FakeBroker {
             .filter(|(topic, _)| target == "tasmotas" || target == topic.as_str())
             .map(|(topic, light)| {
                 (
-                    light.answers_to(topic, command),
+                    light.answers_to(topic, command, argument),
                     light.slow.contains(command),
                 )
             })

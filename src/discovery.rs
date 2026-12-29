@@ -255,7 +255,9 @@ impl MqttBroker {
     /// # Returns
     ///
     /// A vector of `(Device, DeviceState)` tuples for each discovered device.
-    /// Devices that fail to respond to status queries are skipped.
+    /// Devices that fail to respond to status queries are skipped, with a warning
+    /// in the log. A single lost answer is enough: a device is never returned with
+    /// incomplete capabilities.
     ///
     /// # Errors
     ///

@@ -85,7 +85,7 @@ impl ResponseSpec {
     /// - STATUS5 (network info)
     /// - STATUS6 (MQTT settings)
     /// - STATUS7 (time info)
-    /// - STATUS10 (sensor info) - optional, only if sensors present
+    /// - STATUS10 (sensor info), sent even without any sensor
     /// - STATUS11 (state info with uptime)
     #[must_use]
     pub fn status_all(timeout: Duration) -> Self {
@@ -100,7 +100,7 @@ impl ResponseSpec {
                 "STATUS6".to_string(),
                 "STATUS7".to_string(),
                 // STATUS8 and STATUS9 are deprecated/unused
-                // STATUS10 is optional (sensors)
+                "STATUS10".to_string(),
                 "STATUS11".to_string(),
             ],
             timeout,
@@ -338,7 +338,7 @@ mod tests {
         {
             assert!(expected_topics.contains(&"STATUS".to_string()));
             assert!(expected_topics.contains(&"STATUS11".to_string()));
-            assert!(!expected_topics.contains(&"STATUS10".to_string())); // Optional, not included by default
+            assert!(expected_topics.contains(&"STATUS10".to_string()));
         } else {
             panic!("Expected Multiple variant");
         }

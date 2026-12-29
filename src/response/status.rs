@@ -284,11 +284,11 @@ where
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "PascalCase")]
 pub struct StatusResponse {
-    /// Device parameters (Status 1).
+    /// Module and relays (`Status` without argument).
     #[serde(rename = "Status")]
     pub status: Option<StatusDeviceParameters>,
 
-    /// Parameter settings (Status PRM).
+    /// Parameter settings (Status 1).
     #[serde(rename = "StatusPRM")]
     pub status_prm: Option<StatusParameters>,
 
@@ -361,7 +361,7 @@ impl StatusResponse {
     }
 }
 
-/// Device parameters from Status 1.
+/// Module and relays, from `Status` without argument.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct StatusDeviceParameters {
@@ -402,7 +402,7 @@ pub struct StatusDeviceParameters {
     pub led_state: u8,
 }
 
-/// Parameter settings from Status PRM.
+/// Parameter settings from Status 1.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct StatusParameters {

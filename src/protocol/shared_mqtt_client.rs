@@ -16,7 +16,7 @@ use std::time::Duration;
 use paho_mqtt::{Message, QoS};
 use tokio::sync::{Mutex, mpsc};
 
-use crate::command::Command;
+use crate::command::{Command, StatusCommand};
 use crate::error::{DeviceError, ProtocolError};
 use crate::protocol::response_collector::{MqttMessage, ResponseSpec, collect_responses};
 use crate::protocol::{CommandResponse, Protocol};
@@ -121,6 +121,30 @@ impl SharedMqttClient {
     /// Returns the command channel, for use with [`Self::borrowing`].
     pub(crate) fn command_channel(&self) -> Weak<CommandChannel> {
         Arc::downgrade(&self.channel)
+    }
+
+    /// Queries one part of the status, and waits for the topic of that part.
+    ///
+    /// Unlike [`send_command`](Protocol::send_command), this does not take the
+    /// next message for the answer: a result meant for another program is
+    /// ignored. Not for `Status 0`, which has several parts.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if the command cannot be sent, or if this part does not
+    /// arrive before the command timeout.
+    pub(crate) async fn query_status_part(
+        &self,
+        part: StatusCommand,
+    ) -> Result<CommandResponse, ProtocolError> {
+        let payload = part.mqtt_payload();
+        let spec = ResponseSpec::multiple(
+            vec![format!("STATUS{payload}")],
+            self.channel.command_timeout,
+        );
+        self.channel
+            .exchange(&part.mqtt_topic_suffix(), &payload, &spec)
+            .await
     }
 
     /// Returns the device topic.

@@ -20,12 +20,13 @@ use crate::protocol::ResponseSpec;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[repr(u8)]
 pub enum StatusType {
-    /// Abbreviated status information.
+    /// Abbreviated status information (Module, `FriendlyName` of each relay).
     #[default]
     Abbreviated = 255,
     /// All status information (combines 1-11).
     All = 0,
-    /// Device parameters (Module, GPIO configuration).
+    /// Device parameters (restart reason, uptime). Does not contain the module
+    /// nor the relays, which are in [`Abbreviated`](Self::Abbreviated).
     DeviceParameters = 1,
     /// Firmware information (Version, Build).
     Firmware = 2,

@@ -10,8 +10,8 @@ use std::sync::Arc;
 use crate::capabilities::Capabilities;
 use crate::command::StatusCommand;
 use crate::device::{DetachedDevice, Device};
-use crate::error::Error;
-use crate::protocol::{MqttBroker, Protocol, SharedMqttClient};
+use crate::error::{Error, ParseError};
+use crate::protocol::{MqttBroker, SharedMqttClient};
 use crate::response::StatusResponse;
 use crate::state::DeviceState;
 use crate::subscription::CallbackRegistry;
@@ -74,13 +74,18 @@ impl<'a> BrokerDeviceBuilder<'a> {
     /// Returns a tuple of `(Device, DeviceState)` where `DeviceState` contains
     /// the initial values for all supported capabilities.
     ///
+    /// Detection needs three answers. If one is lost, this returns an error
+    /// rather than a device with missing capabilities, and can be called again
+    /// on a new builder. A capability is only absent if the device answered
+    /// without it.
+    ///
     /// # Errors
     ///
     /// Returns error if:
     /// - Another device already follows this topic
     ///   ([`DeviceError::TopicInUse`](crate::error::DeviceError::TopicInUse))
     /// - Subscription to device topics fails
-    /// - Capability detection fails
+    /// - Capability detection fails, even for a single answer
     /// - Initial state query fails
     ///
     /// Use [`build_detached`](Self::build_detached) for a device that may be
@@ -94,30 +99,7 @@ impl<'a> BrokerDeviceBuilder<'a> {
         let capabilities = if let Some(caps) = self.capabilities {
             caps
         } else {
-            // Query device parameters (Status 1) for FriendlyName count
-            let cmd = StatusCommand::device_parameters();
-            let response = client.send_command(&cmd).await.map_err(Error::Protocol)?;
-            let mut status: StatusResponse = response.parse().map_err(Error::Parse)?;
-
-            // Query runtime state (Status 11) for light/energy capabilities
-            let cmd_state = StatusCommand::state();
-            if let Ok(state_response) = client.send_command(&cmd_state).await
-                && let Ok(state_status) = state_response.parse::<StatusResponse>()
-            {
-                // Merge sensor_status from Status 11 into our status
-                status.sensor_status = state_status.sensor_status;
-            }
-
-            // Query sensor info (Status 10) for ENERGY data
-            let cmd_sensors = StatusCommand::sensors();
-            if let Ok(sensors_response) = client.send_command(&cmd_sensors).await
-                && let Ok(sensors_status) = sensors_response.parse::<StatusResponse>()
-            {
-                // Merge sensors from Status 10 into our status
-                status.sensors = sensors_status.sensors;
-            }
-
-            Capabilities::from_status(&status)
+            detect_capabilities(&client).await?
         };
 
         let device = Device::with_callbacks(client, capabilities, callbacks);
@@ -176,4 +158,37 @@ impl<'a> BrokerDeviceBuilder<'a> {
             self.capabilities.unwrap_or_default(),
         )
     }
+}
+
+/// Asks a device to describe itself.
+///
+/// Every part of the description is required: Tasmota always sends them, even
+/// for a device without light or sensor. A missing part therefore means that
+/// the answer was lost, not that the device lacks the capability.
+async fn detect_capabilities(client: &SharedMqttClient) -> Result<Capabilities, Error> {
+    // Relays and module. `Status 1` does not contain them.
+    let device = query_status(client, StatusCommand::abbreviated()).await?;
+    // Light features
+    let state = query_status(client, StatusCommand::state()).await?;
+    // Energy monitoring
+    let sensors = query_status(client, StatusCommand::sensors()).await?;
+
+    Ok(Capabilities::from_status(&StatusResponse {
+        status: Some(required("Status", device.status)?),
+        sensor_status: Some(required("StatusSTS", state.sensor_status)?),
+        sensors: Some(required("StatusSNS", sensors.sensors)?),
+        ..StatusResponse::default()
+    }))
+}
+
+async fn query_status(
+    client: &SharedMqttClient,
+    part: StatusCommand,
+) -> Result<StatusResponse, Error> {
+    let response = client.query_status_part(part).await?;
+    Ok(response.parse()?)
+}
+
+fn required<T>(name: &str, content: Option<T>) -> Result<T, ParseError> {
+    content.ok_or_else(|| ParseError::MissingField(name.to_string()))
 }

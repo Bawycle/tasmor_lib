@@ -166,3 +166,19 @@ async fn connection_is_closed_with_its_last_user() {
     );
     assert_eq!(fake.accepted_connections(), 1);
 }
+
+/// The process id is not enough: it is often 1 for every program in a container.
+#[tokio::test(flavor = "multi_thread")]
+async fn client_identifier_is_random_and_kept_after_a_loss() {
+    let fake = FakeBroker::start();
+    let _broker = connect(&fake).await;
+
+    fake.cut_connection();
+    assert!(eventually(|| fake.client_ids().len() == 2).await);
+
+    let ids = fake.client_ids();
+    let random = ids[0].strip_prefix("tasmor_").unwrap();
+    assert_eq!(random.len(), 16, "unexpected identifier: {}", ids[0]);
+    assert!(random.chars().all(|c| c.is_ascii_hexdigit()));
+    assert_eq!(ids[0], ids[1]);
+}

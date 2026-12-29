@@ -9,6 +9,7 @@
 
 mod connection;
 mod detached;
+mod detection;
 mod discovery;
 mod events;
 mod fake_broker;

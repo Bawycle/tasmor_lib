@@ -66,3 +66,17 @@ async fn light_mode_is_part_of_the_state() {
 
     assert_eq!(state.light_mode(), Some(LightMode::White));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn status_contains_the_sensors() {
+    let fake = FakeBroker::start();
+    let sensors = r#"{"StatusSNS":{"ENERGY":{"Power":5}}}"#;
+    fake.add_light(TOPIC, Light::new().with_status("10", sensors));
+    let (device, _) = follow(&connect(&fake).await).await.unwrap();
+
+    let status = device.status().await.unwrap();
+
+    let sensors = status.sensors.expect("the sensors are missing");
+    assert_eq!(sensors["ENERGY"]["Power"], 5);
+    assert!(status.sensor_status.is_some());
+}

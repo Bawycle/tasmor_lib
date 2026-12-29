@@ -6,10 +6,11 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 use tokio::sync::{Mutex, mpsc, watch};
+use uuid::Uuid;
 
 use crate::credentials::Credentials;
 use crate::error::ProtocolError;
@@ -18,9 +19,6 @@ use super::broker::{MqttBroker, MqttBrokerInner};
 use super::config::{MqttBrokerConfig, TlsConfig};
 use super::connection::{ConnectionStatus, record_connected, record_disconnected};
 use super::events::{IncomingMessage, run_event_loop, try_forward};
-
-/// Global counter for generating unique client IDs.
-static BROKER_CLIENT_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Builder for creating an MQTT broker connection.
 ///
@@ -234,12 +232,11 @@ impl MqttBrokerBuilder {
             return Err(ProtocolError::Tls(msg));
         }
 
-        let counter = BROKER_CLIENT_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let client_id = format!("tasmor_{}_{}", std::process::id(), counter);
+        let client_id = random_client_id();
 
         let create_opts = paho_mqtt::CreateOptionsBuilder::new()
             .server_uri(build_server_uri(&self.config))
-            .client_id(client_id)
+            .client_id(&client_id)
             .finalize();
 
         let client = paho_mqtt::AsyncClient::new(create_opts)
@@ -293,6 +290,7 @@ impl MqttBrokerBuilder {
                 tracing::info!(
                     host = %broker.inner.config.host,
                     port = %broker.inner.config.port,
+                    client_id = %client_id,
                     "Connected to MQTT broker"
                 );
             }
@@ -320,6 +318,19 @@ impl MqttBrokerBuilder {
 
         Ok(broker)
     }
+}
+
+/// Returns a client identifier that no other connection uses.
+///
+/// A broker disconnects a client when another one connects with the same
+/// identifier. The process id cannot tell them apart: programs in different
+/// containers or on different machines often share it.
+///
+/// With 23 characters, this has the longest length that every MQTT 3.1.1 broker
+/// must accept.
+fn random_client_id() -> String {
+    let (_, random) = Uuid::new_v4().as_u64_pair();
+    format!("tasmor_{random:016x}")
 }
 
 /// Wires the paho callbacks, which run on a C thread and must not block.
@@ -429,6 +440,14 @@ fn build_connect_options(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_ids_are_unique_and_short_enough_for_every_broker() {
+        let first = random_client_id();
+
+        assert_ne!(first, random_client_id());
+        assert_eq!(first.len(), 23);
+    }
 
     #[test]
     fn builder_default_values() {

@@ -432,6 +432,9 @@ impl<P: Protocol> Device<P> {
 
     /// Gets the full device status.
     ///
+    /// Over MQTT, the device sends it in several messages. If one is lost, its
+    /// part is `None` in the response, and the others are still returned.
+    ///
     /// # Errors
     ///
     /// Returns error if the command fails.
