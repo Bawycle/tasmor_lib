@@ -10,7 +10,11 @@ Only the fields that describe the light are kept: no network name, address or
 device name is written.
 
 Usage:
-    LIGHT_HOST=192.168.1.50 [LIGHT_USER=admin LIGHT_PASSWORD=...] ./capture.py
+    Set LIGHT_1_HTTP_IP, LIGHT_1_HTTP_USER and LIGHT_1_HTTP_PASSWORD, the same
+    variables as tests/real_devices.rs, for example in a .env file at the root of
+    the repository (ignored by git). The last two are optional. Then run:
+
+    set -a; . ./.env; set +a; python3 tests/fixtures/light_mode/capture.py
 """
 
 import json
@@ -41,10 +45,10 @@ CASES = [
 def send(command):
     """Sends a command and returns the JSON answer."""
     query = {"cmnd": command}
-    if "LIGHT_USER" in os.environ:
-        query["user"] = os.environ["LIGHT_USER"]
-        query["password"] = os.environ.get("LIGHT_PASSWORD", "")
-    url = f"http://{os.environ['LIGHT_HOST']}/cm?{urllib.parse.urlencode(query)}"
+    if os.environ.get("LIGHT_1_HTTP_USER"):
+        query["user"] = os.environ["LIGHT_1_HTTP_USER"]
+        query["password"] = os.environ.get("LIGHT_1_HTTP_PASSWORD", "")
+    url = f"http://{os.environ['LIGHT_1_HTTP_IP']}/cm?{urllib.parse.urlencode(query)}"
     with urllib.request.urlopen(url, timeout=10) as response:
         return json.load(response)
 
@@ -71,7 +75,7 @@ def restore(initial):
 
 
 def main():
-    if "LIGHT_HOST" not in os.environ:
+    if not os.environ.get("LIGHT_1_HTTP_IP"):
         sys.exit(__doc__)
     initial = read_state()
     if not {"HSBColor", "White", "CT"} <= initial.keys():
