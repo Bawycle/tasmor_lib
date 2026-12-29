@@ -4,33 +4,41 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use paho_mqtt::{AsyncClient, QoS};
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::{Mutex, RwLock, mpsc};
 
-use crate::error::ProtocolError;
+use crate::error::{DeviceError, ProtocolError};
 use crate::protocol::TopicRouter;
 use crate::protocol::response_collector::MqttMessage;
+use crate::subscription::CallbackRegistry;
 
 use super::builder::MqttBrokerBuilder;
 use super::config::MqttBrokerConfig;
 
-/// A subscription to a device topic on the broker.
-pub(crate) struct DeviceSubscription {
+/// The device that follows a topic.
+pub(super) struct DeviceSubscription {
     /// Channel to send command responses (RESULT, STATUS*) to the device.
     pub response_tx: mpsc::Sender<MqttMessage>,
     /// Router for dispatching messages to callbacks.
-    pub router: Arc<TopicRouter>,
+    pub router: TopicRouter,
 }
 
 pub(super) struct MqttBrokerInner {
     /// The paho-mqtt async client for publishing and subscribing.
     pub(super) client: AsyncClient,
-    /// Active device subscriptions by device topic.
-    pub(super) subscriptions: RwLock<HashMap<String, DeviceSubscription>>,
+    /// Devices being followed, by device topic.
+    ///
+    /// Never held while awaiting or while calling callbacks, which may create
+    /// or drop devices.
+    pub(super) subscriptions: parking_lot::RwLock<HashMap<String, Arc<DeviceSubscription>>>,
+    /// Held while subscribing to device topics or unsubscribing from them, so
+    /// that a late cleanup cannot undo the subscription of a newer device.
+    pub(super) topic_operations: Mutex<()>,
     /// Configuration used for this connection.
     pub(super) config: MqttBrokerConfig,
     /// Connection status.
@@ -124,80 +132,78 @@ impl MqttBroker {
         crate::device::BrokerDeviceBuilder::new(self, topic)
     }
 
-    /// Adds a subscription for a device topic.
+    /// Reserves a topic for a device, before subscribing to it.
     ///
-    /// Subscribes to:
-    /// - `stat/<topic>/+` for command responses
-    /// - `tele/<topic>/+` for telemetry
-    ///
-    /// Returns a receiver channel for command responses (with topic suffix metadata).
+    /// From then on, messages of this topic are dispatched to `callbacks`.
+    /// Returns the reservation and the receiver of command responses.
     ///
     /// # Errors
     ///
-    /// Returns error if the MQTT subscription fails.
-    pub(crate) async fn add_device_subscription(
+    /// Returns error if another device already follows this topic.
+    pub(crate) fn reserve_topic(
         &self,
-        device_topic: String,
-    ) -> Result<(mpsc::Receiver<MqttMessage>, Arc<TopicRouter>), ProtocolError> {
-        // Subscribe to stat/<topic>/+ for command responses
-        let stat_topic = format!("stat/{device_topic}/+");
-        self.inner
-            .client
-            .subscribe(&stat_topic, QoS::AtLeastOnce)
-            .await
-            .map_err(ProtocolError::from)?;
-
-        // Subscribe to tele/<topic>/+ for telemetry
-        let tele_topic = format!("tele/{device_topic}/+");
-        self.inner
-            .client
-            .subscribe(&tele_topic, QoS::AtLeastOnce)
-            .await
-            .map_err(ProtocolError::from)?;
-
-        tracing::debug!(
-            stat = %stat_topic,
-            tele = %tele_topic,
-            "Subscribed to device topics"
-        );
-
-        // Channel capacity increased to handle multi-message responses (e.g., Status 0)
-        let (response_tx, response_rx) = mpsc::channel::<MqttMessage>(20);
-        let router = Arc::new(TopicRouter::new());
-
-        let subscription = DeviceSubscription {
-            response_tx,
-            router: Arc::clone(&router),
+        topic: &str,
+        callbacks: &Arc<CallbackRegistry>,
+    ) -> Result<(TopicReservation, mpsc::Receiver<MqttMessage>), DeviceError> {
+        let mut subscriptions = self.inner.subscriptions.write();
+        let Entry::Vacant(entry) = subscriptions.entry(topic.to_string()) else {
+            return Err(DeviceError::TopicInUse {
+                topic: topic.to_string(),
+            });
         };
-        self.inner
-            .subscriptions
-            .write()
-            .await
-            .insert(device_topic, subscription);
 
-        Ok((response_rx, router))
+        // Large enough for multi-message responses (e.g., Status 0)
+        let (response_tx, response_rx) = mpsc::channel::<MqttMessage>(20);
+        let router = TopicRouter::new();
+        router.register(topic, callbacks);
+        let subscription = Arc::new(DeviceSubscription {
+            response_tx,
+            router,
+        });
+        entry.insert(Arc::clone(&subscription));
+
+        let reservation = TopicReservation {
+            broker: self.clone(),
+            topic: topic.to_string(),
+            subscription,
+        };
+        Ok((reservation, response_rx))
     }
 
-    /// Removes a subscription for a device topic.
-    pub(crate) async fn remove_device_subscription(&self, device_topic: &str) {
-        self.inner.subscriptions.write().await.remove(device_topic);
-
-        let stat_topic = format!("stat/{device_topic}/+");
-        let tele_topic = format!("tele/{device_topic}/+");
-
-        if let Err(e) = self.inner.client.unsubscribe(&stat_topic).await {
-            tracing::warn!(topic = %stat_topic, error = %e, "Failed to unsubscribe from stat topic");
+    /// Subscribes to the command responses and telemetry of a device.
+    async fn subscribe_to_device(&self, topic: &str) -> Result<(), ProtocolError> {
+        for filter in device_filters(topic) {
+            self.inner
+                .client
+                .subscribe(&filter, QoS::AtLeastOnce)
+                .await?;
         }
+        tracing::debug!(device = %topic, "Subscribed to device topics");
+        Ok(())
+    }
 
-        if let Err(e) = self.inner.client.unsubscribe(&tele_topic).await {
-            tracing::warn!(topic = %tele_topic, error = %e, "Failed to unsubscribe from tele topic");
+    /// Unsubscribes from the topics of a device, unless a newer device has
+    /// reserved them in the meantime.
+    async fn unsubscribe_from_device(&self, topic: &str) {
+        let _operation = self.inner.topic_operations.lock().await;
+        if self.inner.subscriptions.read().contains_key(topic) {
+            return;
         }
+        for filter in device_filters(topic) {
+            if let Err(e) = self.inner.client.unsubscribe(&filter).await {
+                tracing::warn!(filter = %filter, error = %e, "Failed to unsubscribe");
+            }
+        }
+        tracing::debug!(device = %topic, "Unsubscribed from device topics");
+    }
 
-        tracing::debug!(
-            stat = %stat_topic,
-            tele = %tele_topic,
-            "Unsubscribed from device topics"
-        );
+    /// Returns the devices being followed, without keeping the lock.
+    fn followed_devices(&self) -> Vec<(String, Arc<DeviceSubscription>)> {
+        let subscriptions = self.inner.subscriptions.read();
+        subscriptions
+            .iter()
+            .map(|(topic, subscription)| (topic.clone(), Arc::clone(subscription)))
+            .collect()
     }
 
     /// Routes an incoming message to the appropriate device subscriber.
@@ -230,8 +236,8 @@ impl MqttBroker {
             let _ = discovery_tx.send(device_topic.to_string()).await;
         }
 
-        let subscriptions = self.inner.subscriptions.read().await;
-        let Some(sub) = subscriptions.get(device_topic) else {
+        let subscription = self.inner.subscriptions.read().get(device_topic).cloned();
+        let Some(sub) = subscription else {
             return;
         };
 
@@ -267,46 +273,25 @@ impl MqttBroker {
     /// Called automatically when the MQTT connection is restored. Resubscribes
     /// to all registered device topics and dispatches `on_reconnected` callbacks.
     pub(super) async fn handle_reconnection(&self) {
-        let subscriptions = self.inner.subscriptions.read().await;
+        let devices = self.followed_devices();
 
-        for (device_topic, subscription) in subscriptions.iter() {
-            let stat_topic = format!("stat/{device_topic}/+");
-            let tele_topic = format!("tele/{device_topic}/+");
-
-            if let Err(e) = self
-                .inner
-                .client
-                .subscribe(&stat_topic, QoS::AtLeastOnce)
-                .await
-            {
-                tracing::error!(topic = %stat_topic, error = %e, "Failed to resubscribe to stat topic");
+        for (topic, subscription) in &devices {
+            if let Err(e) = self.subscribe_to_device(topic).await {
+                tracing::error!(device = %topic, error = %e, "Failed to resubscribe to device topics");
             }
-
-            if let Err(e) = self
-                .inner
-                .client
-                .subscribe(&tele_topic, QoS::AtLeastOnce)
-                .await
-            {
-                tracing::error!(topic = %tele_topic, error = %e, "Failed to resubscribe to tele topic");
-            }
-
-            tracing::debug!(device = %device_topic, "Resubscribed to device topics");
-
             subscription.router.dispatch_reconnected_all();
         }
 
         tracing::info!(
-            device_count = subscriptions.len(),
+            device_count = devices.len(),
             "Reconnection complete, all devices notified"
         );
     }
 
     /// Dispatches disconnection event to all registered devices.
-    pub(super) async fn dispatch_disconnected_all(&self) {
-        let subscriptions = self.inner.subscriptions.read().await;
-        for (device_topic, subscription) in subscriptions.iter() {
-            tracing::debug!(device = %device_topic, "Notifying device of disconnection");
+    pub(super) fn dispatch_disconnected_all(&self) {
+        for (topic, subscription) in self.followed_devices() {
+            tracing::debug!(device = %topic, "Notifying device of disconnection");
             subscription.router.dispatch_disconnected_all();
         }
     }
@@ -325,7 +310,7 @@ impl MqttBroker {
             "Disconnecting from MQTT broker"
         );
 
-        self.inner.subscriptions.write().await.clear();
+        self.inner.subscriptions.write().clear();
 
         self.inner
             .client
@@ -339,8 +324,9 @@ impl MqttBroker {
 
     /// Returns the number of active device subscriptions.
     #[must_use]
+    #[allow(clippy::unused_async)] // Public signature, kept for compatibility
     pub async fn subscription_count(&self) -> usize {
-        self.inner.subscriptions.read().await.len()
+        self.inner.subscriptions.read().len()
     }
 
     /// Returns the number of broker events dropped because the internal
@@ -379,6 +365,68 @@ impl MqttBroker {
     pub(super) fn swap_connected(&self, val: bool) -> bool {
         self.inner.connected.swap(val, Ordering::AcqRel)
     }
+}
+
+/// Exclusive right of a device to follow a topic.
+///
+/// The topic becomes available again as soon as this is released or dropped.
+/// The MQTT unsubscription follows, in the background if necessary.
+pub(crate) struct TopicReservation {
+    broker: MqttBroker,
+    topic: String,
+    subscription: Arc<DeviceSubscription>,
+}
+
+impl TopicReservation {
+    /// Subscribes to the reserved topic.
+    ///
+    /// Retained messages reach the device's callbacks from this point.
+    pub(crate) async fn subscribe(&self) -> Result<(), ProtocolError> {
+        let _operation = self.broker.inner.topic_operations.lock().await;
+        self.broker.subscribe_to_device(&self.topic).await
+    }
+
+    /// Makes the topic available, then unsubscribes from it.
+    ///
+    /// Does nothing if the topic was already released.
+    pub(crate) async fn release(&self) {
+        if self.free_topic() {
+            self.broker.unsubscribe_from_device(&self.topic).await;
+        }
+    }
+
+    /// Removes the device from the broker. Returns `false` if it was no longer
+    /// there, even if a newer device now follows the same topic.
+    fn free_topic(&self) -> bool {
+        let mut subscriptions = self.broker.inner.subscriptions.write();
+        let is_own = subscriptions
+            .get(&self.topic)
+            .is_some_and(|current| Arc::ptr_eq(current, &self.subscription));
+        if is_own {
+            subscriptions.remove(&self.topic);
+        }
+        is_own
+    }
+}
+
+impl Drop for TopicReservation {
+    fn drop(&mut self) {
+        if !self.free_topic() {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            tracing::warn!(device = %self.topic, "No Tokio runtime, topics stay subscribed");
+            return;
+        };
+        let broker = self.broker.clone();
+        let topic = std::mem::take(&mut self.topic);
+        runtime.spawn(async move { broker.unsubscribe_from_device(&topic).await });
+    }
+}
+
+/// MQTT filters for the command responses and the telemetry of a device.
+fn device_filters(topic: &str) -> [String; 2] {
+    [format!("stat/{topic}/+"), format!("tele/{topic}/+")]
 }
 
 impl std::fmt::Debug for MqttBroker {

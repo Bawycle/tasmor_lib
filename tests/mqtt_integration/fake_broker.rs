@@ -85,6 +85,8 @@ struct State {
     filters: BTreeSet<String>,
     retained: BTreeMap<String, String>,
     lights: BTreeMap<String, Light>,
+    /// Topics of the commands received, in order.
+    commands: Vec<String>,
 }
 
 /// The broker. Clones share the same state.
@@ -140,6 +142,11 @@ impl FakeBroker {
         socket.shutdown(Shutdown::Both).unwrap();
     }
 
+    /// Topics of the commands received since the start, in order.
+    pub fn commands(&self) -> Vec<String> {
+        self.lock().commands.clone()
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap()
     }
@@ -192,6 +199,7 @@ impl FakeBroker {
             return;
         };
         let mut state = self.lock();
+        state.commands.push(command_topic.to_string());
         let addressed: Vec<_> = state
             .lights
             .iter()

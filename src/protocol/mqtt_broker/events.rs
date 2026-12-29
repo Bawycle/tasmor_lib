@@ -57,7 +57,7 @@ pub(super) async fn handle_broker_events(
                 let was_connected = broker.swap_connected(false);
                 if was_connected {
                     tracing::warn!("MQTT connection lost, waiting for reconnection");
-                    broker.dispatch_disconnected_all().await;
+                    broker.dispatch_disconnected_all();
                 }
             }
             BrokerEvent::Message { topic, payload } => {

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::{Mutex, RwLock, mpsc};
 
 use crate::credentials::Credentials;
 use crate::error::ProtocolError;
@@ -251,7 +251,8 @@ impl MqttBrokerBuilder {
 
         let inner = MqttBrokerInner {
             client,
-            subscriptions: RwLock::new(HashMap::new()),
+            subscriptions: parking_lot::RwLock::new(HashMap::new()),
+            topic_operations: Mutex::new(()),
             config: self.config,
             connected: AtomicBool::new(false),
             discovery_tx: RwLock::new(None),

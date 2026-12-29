@@ -5,6 +5,8 @@
 
 //! Builder for creating devices via an `MqttBroker` connection.
 
+use std::sync::Arc;
+
 use crate::capabilities::Capabilities;
 use crate::command::StatusCommand;
 use crate::device::Device;
@@ -12,6 +14,7 @@ use crate::error::Error;
 use crate::protocol::{MqttBroker, Protocol, SharedMqttClient};
 use crate::response::StatusResponse;
 use crate::state::DeviceState;
+use crate::subscription::CallbackRegistry;
 
 /// Builder for creating devices that share a broker's MQTT connection.
 ///
@@ -74,11 +77,14 @@ impl<'a> BrokerDeviceBuilder<'a> {
     /// # Errors
     ///
     /// Returns error if:
+    /// - Another device already follows this topic
+    ///   ([`DeviceError::TopicInUse`](crate::error::DeviceError::TopicInUse))
     /// - Subscription to device topics fails
     /// - Capability detection fails
     /// - Initial state query fails
     pub async fn build(self) -> Result<(Device<SharedMqttClient>, DeviceState), Error> {
-        let client = self.create_client().await?;
+        let callbacks = Arc::new(CallbackRegistry::new());
+        let client = SharedMqttClient::follow(self.broker, self.topic, &callbacks).await?;
 
         // Use provided capabilities or auto-detect
         let capabilities = if let Some(caps) = self.capabilities {
@@ -110,10 +116,8 @@ impl<'a> BrokerDeviceBuilder<'a> {
             Capabilities::from_status(&status)
         };
 
-        let device = Device::new(client, capabilities);
-
-        // Register callbacks with the MQTT client for message routing
-        device.register_callbacks();
+        let device = Device::with_callbacks(client, capabilities, callbacks);
+        device.watch_availability();
 
         // Query initial state
         let initial_state = device.query_state().await?;
@@ -131,43 +135,22 @@ impl<'a> BrokerDeviceBuilder<'a> {
     ///
     /// # Errors
     ///
-    /// Returns error if subscription fails or state query fails.
+    /// Returns error if another device already follows this topic
+    /// ([`DeviceError::TopicInUse`](crate::error::DeviceError::TopicInUse)), if
+    /// subscription fails or if the state query fails.
     pub async fn build_without_probe(
         self,
     ) -> Result<(Device<SharedMqttClient>, DeviceState), Error> {
-        let client = self.create_client().await?;
+        let callbacks = Arc::new(CallbackRegistry::new());
+        let client = SharedMqttClient::follow(self.broker, self.topic, &callbacks).await?;
         let capabilities = self.capabilities.unwrap_or_default();
 
-        let device = Device::new(client, capabilities);
-
-        // Register callbacks with the MQTT client for message routing
-        device.register_callbacks();
+        let device = Device::with_callbacks(client, capabilities, callbacks);
+        device.watch_availability();
 
         // Query initial state
         let initial_state = device.query_state().await?;
 
         Ok((device, initial_state))
-    }
-
-    /// Creates the shared MQTT client using the broker's connection.
-    async fn create_client(&self) -> Result<SharedMqttClient, Error> {
-        // Add subscription to broker and get response channel
-        let (response_rx, router) = self
-            .broker
-            .add_device_subscription(self.topic.clone())
-            .await
-            .map_err(Error::Protocol)?;
-
-        // Small delay to ensure subscriptions are acknowledged
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-
-        Ok(SharedMqttClient::new(
-            self.broker.client().clone(),
-            self.topic.clone(),
-            response_rx,
-            router,
-            self.broker.clone(),
-            self.broker.command_timeout(),
-        ))
     }
 }

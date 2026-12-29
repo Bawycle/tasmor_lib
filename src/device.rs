@@ -202,11 +202,21 @@ impl<P: Protocol> std::fmt::Debug for Device<P> {
 
 impl<P: Protocol> Device<P> {
     /// Creates a new device with the specified protocol and capabilities.
+    #[cfg(any(feature = "http", test))]
     pub(crate) fn new(protocol: P, capabilities: Capabilities) -> Self {
+        Self::with_callbacks(protocol, capabilities, Arc::new(CallbackRegistry::new()))
+    }
+
+    /// Creates a new device whose events are dispatched to an existing registry.
+    pub(crate) fn with_callbacks(
+        protocol: P,
+        capabilities: Capabilities,
+        callbacks: Arc<CallbackRegistry>,
+    ) -> Self {
         Self {
             protocol: Arc::new(protocol),
             capabilities,
-            callbacks: Arc::new(CallbackRegistry::new()),
+            callbacks,
         }
     }
 
@@ -1429,35 +1439,33 @@ const ONLINE_SETTLE_DELAY: std::time::Duration = std::time::Duration::from_milli
 
 #[cfg(feature = "mqtt")]
 impl Device<SharedMqttClient> {
-    /// Registers the device's callbacks with the shared MQTT client for message routing.
+    /// Starts the task that calls `on_connected` callbacks when the device
+    /// announces itself.
     ///
-    /// Also starts the task that calls `on_connected` callbacks when the device
-    /// announces itself. That task only holds weak references, so it does not
-    /// keep a dropped device alive.
-    ///
-    /// This is called automatically by the builder after device creation.
+    /// The task keeps neither the device nor its topic: both can be dropped, and
+    /// the topic followed again, even while the task is querying the state.
     ///
     /// # Panics
     ///
     /// Panics if called outside a Tokio runtime.
-    pub(crate) fn register_callbacks(&self) {
-        let protocol = Arc::downgrade(&self.protocol);
+    pub(crate) fn watch_availability(&self) {
+        let channel = self.protocol.command_channel();
         let callbacks = Arc::downgrade(&self.callbacks);
         let capabilities = self.capabilities.clone();
 
         let query_state = {
             let callbacks = callbacks.clone();
             move || {
-                let protocol = protocol.clone();
+                let channel = channel.clone();
                 let callbacks = callbacks.clone();
                 let capabilities = capabilities.clone();
                 async move {
                     tokio::time::sleep(ONLINE_SETTLE_DELAY).await;
-                    let device = Self {
-                        protocol: protocol.upgrade()?,
+                    let device = Self::with_callbacks(
+                        SharedMqttClient::borrowing(channel.upgrade()?),
                         capabilities,
-                        callbacks: callbacks.upgrade()?,
-                    };
+                        callbacks.upgrade()?,
+                    );
                     let state = device
                         .query_state()
                         .await
@@ -1474,8 +1482,6 @@ impl Device<SharedMqttClient> {
             callbacks,
             query_state,
         ));
-
-        self.protocol.register_callbacks(&self.callbacks);
     }
 
     /// Disconnects and cleans up MQTT subscriptions.
@@ -1483,7 +1489,12 @@ impl Device<SharedMqttClient> {
     /// *Requires the `mqtt` feature. Not available on HTTP devices.*
     ///
     /// This unsubscribes from device topics on the broker. The shared
-    /// broker connection remains open for other devices.
+    /// broker connection remains open for other devices. The topic can then be
+    /// followed by a new device.
+    ///
+    /// Dropping the last clone of a device has the same effect. Call this method
+    /// if one of the device's own callbacks holds a clone of the device: such a
+    /// device is never dropped.
     ///
     /// This method is idempotent - calling it multiple times is safe.
     ///

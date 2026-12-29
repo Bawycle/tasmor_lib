@@ -180,6 +180,17 @@ pub enum DeviceError {
     #[error("command rejected: {0}")]
     CommandRejected(String),
 
+    /// Another device already follows this MQTT topic on the same broker.
+    ///
+    /// Disconnect or drop that device first. A device whose callbacks hold a
+    /// clone of itself is never dropped, so it must be disconnected.
+    #[cfg(feature = "mqtt")]
+    #[error("another device already follows the topic {topic}")]
+    TopicInUse {
+        /// The device topic.
+        topic: String,
+    },
+
     /// Device configuration is invalid.
     #[error("invalid device configuration: {0}")]
     InvalidConfiguration(String),

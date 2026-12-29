@@ -142,8 +142,13 @@ pub trait Subscribable {
     ///
     /// Unlike `on_connected`, this callback does not receive a device state
     /// because the library does not cache state across reconnections. Call
-    /// [`Device::query_state`](crate::Device::query_state) inside the callback
-    /// to refresh the device state if needed.
+    /// [`Device::query_state`](crate::Device::query_state) after this event to
+    /// refresh the device state if needed.
+    ///
+    /// Avoid capturing a clone of the device in its own callback: the device
+    /// would never be dropped, and its topic would stay in use until
+    /// [`Device::disconnect`](crate::Device::disconnect) is called. Send the
+    /// event to a task that owns the device instead, as below.
     ///
     /// # Examples
     ///
@@ -162,15 +167,16 @@ pub trait Subscribable {
     ///     .build()
     ///     .await?;
     ///
-    /// let device_clone = device.clone();
+    /// let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     /// device.on_reconnected(move || {
-    ///     let d = device_clone.clone();
-    ///     tokio::spawn(async move {
-    ///         if let Err(e) = d.query_state().await {
-    ///             eprintln!("Failed to refresh state after reconnect: {e}");
-    ///         }
-    ///     });
+    ///     let _ = tx.send(());
     /// });
+    ///
+    /// while rx.recv().await.is_some() {
+    ///     if let Err(e) = device.query_state().await {
+    ///         eprintln!("Failed to refresh state after reconnect: {e}");
+    ///     }
+    /// }
     /// # Ok(())
     /// # }
     /// ```

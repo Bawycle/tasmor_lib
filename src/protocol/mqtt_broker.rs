@@ -98,5 +98,6 @@ use std::time::Duration;
 pub const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub use broker::MqttBroker;
+pub(crate) use broker::TopicReservation;
 pub use builder::MqttBrokerBuilder;
 pub use config::MqttBrokerConfig;

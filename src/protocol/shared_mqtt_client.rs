@@ -9,21 +9,21 @@
 //! creating its own connection. This is more efficient when managing multiple
 //! devices on the same broker.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use paho_mqtt::{Message, QoS};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::command::Command;
+use crate::error::Error;
 use crate::error::ProtocolError;
 use crate::protocol::response_collector::{MqttMessage, ResponseSpec, collect_responses};
 use crate::protocol::{CommandResponse, Protocol};
 use crate::subscription::CallbackRegistry;
 
-use super::mqtt_broker::MqttBroker;
-use super::topic_router::TopicRouter;
+use super::mqtt_broker::{MqttBroker, TopicReservation};
 
 /// MQTT client that shares a broker's connection.
 ///
@@ -51,76 +51,100 @@ use super::topic_router::TopicRouter;
 /// # }
 /// ```
 pub struct SharedMqttClient {
+    channel: Arc<CommandChannel>,
+    /// Right to follow the topic. `None` for a client that only borrows the
+    /// command channel of a device.
+    reservation: Option<TopicReservation>,
+}
+
+/// Exchanges commands and responses with one device.
+pub(crate) struct CommandChannel {
     /// The shared paho-mqtt async client for publishing.
     client: paho_mqtt::AsyncClient,
     /// The device topic (e.g., `tasmota_bulb`).
     topic: String,
-    /// Channel for receiving command responses (with topic suffix metadata).
-    response_rx: Arc<Mutex<mpsc::Receiver<MqttMessage>>>,
-    /// Router for dispatching messages to callbacks.
-    router: Arc<TopicRouter>,
-    /// Reference to the broker for cleanup.
-    broker: MqttBroker,
-    /// Whether this client has been disconnected.
+    /// Receives command responses (with topic suffix metadata).
+    response_rx: Mutex<mpsc::Receiver<MqttMessage>>,
+    /// Whether the device has been disconnected.
     disconnected: AtomicBool,
     /// Timeout for waiting on command responses.
     command_timeout: Duration,
 }
 
 impl SharedMqttClient {
-    /// Creates a new shared MQTT client.
+    /// Follows a device topic on a broker.
     ///
-    /// This is called internally by `MqttBroker` when creating a device.
-    pub(crate) fn new(
-        client: paho_mqtt::AsyncClient,
+    /// Messages are dispatched to `callbacks` from the first one received,
+    /// including those the broker retained.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if another device already follows this topic, or if the
+    /// MQTT subscription fails.
+    pub(crate) async fn follow(
+        broker: &MqttBroker,
         topic: String,
-        response_rx: mpsc::Receiver<MqttMessage>,
-        router: Arc<TopicRouter>,
-        broker: MqttBroker,
-        command_timeout: Duration,
-    ) -> Self {
+        callbacks: &Arc<CallbackRegistry>,
+    ) -> Result<Self, Error> {
+        let (reservation, response_rx) = broker.reserve_topic(&topic, callbacks)?;
+        reservation.subscribe().await?;
+        Ok(Self {
+            channel: Arc::new(CommandChannel {
+                client: broker.client().clone(),
+                topic,
+                response_rx: Mutex::new(response_rx),
+                disconnected: AtomicBool::new(false),
+                command_timeout: broker.command_timeout(),
+            }),
+            reservation: Some(reservation),
+        })
+    }
+
+    /// Creates a client that sends commands through the channel of a device,
+    /// without preventing its topic from being released.
+    pub(crate) fn borrowing(channel: Arc<CommandChannel>) -> Self {
         Self {
-            client,
-            topic,
-            response_rx: Arc::new(Mutex::new(response_rx)),
-            router,
-            broker,
-            disconnected: AtomicBool::new(false),
-            command_timeout,
+            channel,
+            reservation: None,
         }
+    }
+
+    /// Returns the command channel, for use with [`Self::borrowing`].
+    pub(crate) fn command_channel(&self) -> Weak<CommandChannel> {
+        Arc::downgrade(&self.channel)
     }
 
     /// Returns the device topic.
     #[must_use]
     pub fn topic(&self) -> &str {
-        &self.topic
+        &self.channel.topic
     }
 
     /// Disconnects and cleans up MQTT subscriptions.
     ///
     /// This only unsubscribes this device from its topics; the shared broker
-    /// connection remains open for other devices.
+    /// connection remains open for other devices. The topic can be followed by
+    /// a new device from then on.
     ///
     /// This method is idempotent — calling it multiple times is safe.
     pub async fn disconnect(&self) {
-        if self.disconnected.swap(true, Ordering::SeqCst) {
+        if self.channel.disconnected.swap(true, Ordering::SeqCst) {
             return;
         }
-        self.broker.remove_device_subscription(&self.topic).await;
-        tracing::debug!(topic = %self.topic, "Device disconnected");
+        if let Some(reservation) = &self.reservation {
+            reservation.release().await;
+        }
+        tracing::debug!(topic = %self.topic(), "Device disconnected");
     }
 
     /// Returns whether this client has been disconnected.
     #[must_use]
     pub fn is_disconnected(&self) -> bool {
-        self.disconnected.load(Ordering::SeqCst)
+        self.channel.disconnected.load(Ordering::SeqCst)
     }
+}
 
-    /// Registers a callback registry for receiving state updates.
-    pub fn register_callbacks(&self, callbacks: &Arc<CallbackRegistry>) {
-        self.router.register(&self.topic, callbacks);
-    }
-
+impl CommandChannel {
     /// Publishes a command to the device's `cmnd/<topic>/<command>` topic.
     async fn publish_command(&self, command: &str, payload: &str) -> Result<(), ProtocolError> {
         let topic = format!("cmnd/{}/{command}", self.topic);
@@ -178,7 +202,9 @@ impl Protocol for SharedMqttClient {
         let payload = command.mqtt_payload();
         let response_spec = command.response_spec();
 
-        self.exchange(&cmd_name, &payload, &response_spec).await
+        self.channel
+            .exchange(&cmd_name, &payload, &response_spec)
+            .await
     }
 
     async fn send_raw(&self, command: &str) -> Result<CommandResponse, ProtocolError> {
@@ -193,30 +219,18 @@ impl Protocol for SharedMqttClient {
             }
         };
 
-        self.exchange(cmd_name, payload, &ResponseSpec::Single)
+        self.channel
+            .exchange(cmd_name, payload, &ResponseSpec::Single)
             .await
     }
 }
 
 impl Drop for SharedMqttClient {
     fn drop(&mut self) {
-        if self.disconnected.load(Ordering::SeqCst) {
-            return;
-        }
-
-        let topic = self.topic.clone();
-        let broker = self.broker.clone();
-
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
-                broker.remove_device_subscription(&topic).await;
-                tracing::debug!(topic = %topic, "Device cleanup via Drop");
-            });
-        } else {
-            tracing::warn!(
-                topic = %self.topic,
-                "No tokio runtime available for async cleanup in Drop"
-            );
+        // Tell the clients that borrow the channel that the device is gone.
+        // Dropping the reservation then releases the topic.
+        if self.reservation.is_some() {
+            self.channel.disconnected.store(true, Ordering::SeqCst);
         }
     }
 }
